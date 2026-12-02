@@ -296,13 +296,17 @@ function Rotation:BuildSimState(spec)
         return st.playerBuffs[spellMeta.name]
     end
 
-    local smEntry = st.anyDebuffs[S.SHADOW_MASTERY.name]
-    local smRem = smEntry and smEntry.remaining or 0
-    if ns.db.respectMageCrit then
-        local scorch = st.anyDebuffs[S.IMPROVED_SCORCH.name]
-        local chill = st.anyDebuffs[S.WINTERS_CHILL.name]
-        if scorch and scorch.remaining > smRem then smRem = scorch.remaining end
-        if chill and chill.remaining > smRem then smRem = chill.remaining end
+    -- Unified Shadow Mastery / +5% Spell Crit check from ANY Warlock (or Mage if enabled)
+    -- If present on the boss without an exposed client timer (hasTimer == false), treat as covered (30s)
+    -- so Shadow Bolt is only ever used as normal filler, never impatiently.
+    local critEntry = ns.Trackers:GetSpellCritDebuff()
+    local smRem = 0
+    if critEntry then
+        if critEntry.hasTimer then
+            smRem = critEntry.remaining or 0
+        else
+            smRem = 30
+        end
     end
 
     local myCurse = st.myDebuffs[S.CURSE_DOOM.name] or st.myDebuffs[S.CURSE_AGONY.name]
@@ -310,6 +314,10 @@ function Rotation:BuildSimState(spec)
     local elemEntry = st.anyDebuffs[S.CURSE_ELEMENTS.name]
         or st.anyDebuffs[S.EARTH_AND_MOON.name]
         or st.anyDebuffs[S.EBON_PLAGUE.name]
+    local elemRemVal = 0
+    if elemEntry then
+        elemRemVal = elemEntry.hasTimer and (elemEntry.remaining or 0) or 300
+    end
 
     -- Unified Life Tap Glyph buff lookup (63321 first, then name)
     local ltBuff = ns.Trackers:GetLifeTapBuff()
@@ -354,7 +362,7 @@ function Rotation:BuildSimState(spec)
         myCurseRem = myCurseRemVal,
         realMyCurseRem = myCurseRemVal,
         doomCD = actualDoomCD,
-        elementsRem = elemEntry and elemEntry.remaining or 0,
+        elementsRem = elemRemVal,
 
         lifeTapRem = ltBuff and ltBuff.remaining or 0,
         decimationRem = decBuff and decBuff.remaining or 0,
