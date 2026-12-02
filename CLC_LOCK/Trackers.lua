@@ -12,6 +12,7 @@ local UnitDebuff = UnitDebuff
 local UnitExists = UnitExists
 local UnitIsDead = UnitIsDead
 local UnitCanAttack = UnitCanAttack
+local UnitGUID = UnitGUID
 local UnitHealth = UnitHealth
 local UnitHealthMax = UnitHealthMax
 local UnitPower = UnitPower
@@ -25,60 +26,78 @@ local GetItemCooldown = GetItemCooldown
 local InCombatLockdown = InCombatLockdown
 
 -- Localized 3.3.5a spell names & icons cached once via GetSpellInfo
-local function SpellMeta(spellID)
+local function SpellMeta(spellID, fallbackName)
     local name, _, icon = GetSpellInfo(spellID)
     return {
         id = spellID,
-        name = name or "",
+        name = (name and name ~= "") and name or (fallbackName or ""),
         icon = icon or "Interface\\Icons\\INV_Misc_QuestionMark",
     }
 end
 
 local S = {
     -- Core DoTs & Debuffs
-    CORRUPTION          = SpellMeta(172),
-    IMMOLATE            = SpellMeta(348),
-    UNSTABLE_AFFLICTION = SpellMeta(30108),
-    HAUNT               = SpellMeta(48181),
-    CURSE_DOOM          = SpellMeta(603),
-    CURSE_AGONY         = SpellMeta(980),
-    CURSE_ELEMENTS      = SpellMeta(1490),
-    CURSE_TONGUES       = SpellMeta(1714),
-    CURSE_WEAKNESS      = SpellMeta(702),
-    SHADOW_MASTERY      = SpellMeta(17800),
-    SHADOW_EMBRACE      = SpellMeta(32386),
-    IMPROVED_SCORCH     = SpellMeta(22959),
-    WINTERS_CHILL       = SpellMeta(12579),
-    EARTH_AND_MOON      = SpellMeta(48506),
-    EBON_PLAGUE         = SpellMeta(51735),
+    CORRUPTION          = SpellMeta(172,   "Corruption"),
+    IMMOLATE            = SpellMeta(348,   "Immolate"),
+    UNSTABLE_AFFLICTION = SpellMeta(30108, "Unstable Affliction"),
+    HAUNT               = SpellMeta(48181, "Haunt"),
+    CURSE_DOOM          = SpellMeta(603,   "Curse of Doom"),
+    CURSE_AGONY         = SpellMeta(980,   "Curse of Agony"),
+    CURSE_ELEMENTS      = SpellMeta(1490,  "Curse of the Elements"),
+    CURSE_TONGUES       = SpellMeta(1714,  "Curse of Tongues"),
+    CURSE_WEAKNESS      = SpellMeta(702,   "Curse of Weakness"),
+    SHADOW_MASTERY      = SpellMeta(17800, "Shadow Mastery"),
+    SHADOW_EMBRACE      = SpellMeta(32386, "Shadow Embrace"),
+    IMPROVED_SCORCH     = SpellMeta(22959, "Improved Scorch"),
+    WINTERS_CHILL       = SpellMeta(12579, "Winter's Chill"),
+    EARTH_AND_MOON      = SpellMeta(48506, "Earth and Moon"),
+    EBON_PLAGUE         = SpellMeta(51735, "Ebon Plague"),
 
     -- Self Buffs, Procs & Cooldowns
-    LIFE_TAP            = SpellMeta(1454),
-    LIFE_TAP_BUFF       = SpellMeta(63321),
-    DECIMATION          = SpellMeta(63167),
-    MOLTEN_CORE         = SpellMeta(71165),
-    METAMORPHOSIS       = SpellMeta(47241),
-    IMMOLATION_AURA     = SpellMeta(50589),
-    DEMONIC_EMPOWERMENT = SpellMeta(47193),
-    ERADICATION         = SpellMeta(64371),
-    SHADOW_TRANCE       = SpellMeta(17941),
-    BACKDRAFT           = SpellMeta(54277),
-    CONFLAGRATE         = SpellMeta(17962),
-    CHAOS_BOLT          = SpellMeta(50796),
-    FEL_ARMOR           = SpellMeta(47893),
-    SHADOWFLAME         = SpellMeta(47897),
+    LIFE_TAP            = SpellMeta(1454,  "Life Tap"),
+    LIFE_TAP_BUFF       = SpellMeta(63321, "Life Tap"),
+    DECIMATION          = SpellMeta(63167, "Decimation"),
+    MOLTEN_CORE         = SpellMeta(71165, "Molten Core"),
+    METAMORPHOSIS       = SpellMeta(47241, "Metamorphosis"),
+    IMMOLATION_AURA     = SpellMeta(50589, "Immolation Aura"),
+    DEMONIC_EMPOWERMENT = SpellMeta(47193, "Demonic Empowerment"),
+    ERADICATION         = SpellMeta(64371, "Eradication"),
+    SHADOW_TRANCE       = SpellMeta(17941, "Shadow Trance"),
+    BACKDRAFT           = SpellMeta(54277, "Backdraft"),
+    CONFLAGRATE         = SpellMeta(17962, "Conflagrate"),
+    CHAOS_BOLT          = SpellMeta(50796, "Chaos Bolt"),
+    FEL_ARMOR           = SpellMeta(47893, "Fel Armor"),
+    SHADOWFLAME         = SpellMeta(47897, "Shadowflame"),
 
     -- Engineering Gloves & Potions
-    HYPERSPEED          = SpellMeta(54758),
-    WILD_MAGIC_BUFF     = SpellMeta(53909),
-    SPEED_BUFF          = SpellMeta(53908),
+    HYPERSPEED          = SpellMeta(54758, "Hyperspeed Acceleration"),
+    WILD_MAGIC_BUFF     = SpellMeta(53909, "Wild Magic"),
+    SPEED_BUFF          = SpellMeta(53908, "Speed"),
 
     -- Racials (Orc / Troll / Blood Elf)
-    BLOOD_FURY          = SpellMeta(33702),
-    BERSERKING          = SpellMeta(26297),
-    ARCANE_TORRENT      = SpellMeta(28730),
+    BLOOD_FURY          = SpellMeta(33702, "Blood Fury"),
+    BERSERKING          = SpellMeta(26297, "Berserking"),
+    ARCANE_TORRENT      = SpellMeta(28730, "Arcane Torrent"),
 }
 ns.Spells = S
+
+-- All 5 Improved Shadow Bolt debuff IDs (Ranks 1-5) + Mage +5% Spell Crit equivalents
+local SHADOW_MASTERY_IDS = {
+    [17794] = true,
+    [17797] = true,
+    [17798] = true,
+    [17799] = true,
+    [17800] = true,
+}
+
+local MAGE_CRIT_IDS = {
+    [22959] = { kind = "SCORCH", duration = 30, meta = S.IMPROVED_SCORCH },
+    [12579] = { kind = "CHILL",  duration = 15, meta = S.WINTERS_CHILL },
+}
+
+-- Combat-log companion tracker for raid-wide +5% spell crit debuffs
+-- Covers 25-man raid debuff cap (>40 debuffs) and servers that omit expirationTime on other players' debuffs
+local combatLogCritDebuffs = {}
 
 local POTION_ITEMS = {
     WILD_MAGIC = { itemID = 40212, buff = S.WILD_MAGIC_BUFF },
@@ -96,11 +115,12 @@ elseif playerRace == "BloodElf" then
     PLAYER_RACIAL = S.ARCANE_TORRENT
 end
 
--- Shared combat state snapshot (read by both Trackers UI and Stage 3 Rotation Engines)
+-- Shared combat state snapshot (read by both Trackers UI and Rotation Engines)
 ns.state = {
     now = 0,
     inCombat = false,
     hasHostileTarget = false,
+    targetGUID = nil,
     targetHP = 100,
     needsShadowMastery = false,
     isBoss = false,
@@ -123,6 +143,32 @@ local function WipeTable(t)
     for k in pairs(t) do
         t[k] = nil
     end
+end
+
+-- Classify a spellId/spellName as SM / SCORCH / CHILL
+local function ClassifySpellCritDebuff(spellId, spellName)
+    if (spellId and SHADOW_MASTERY_IDS[spellId]) or (spellName and spellName == S.SHADOW_MASTERY.name) then
+        return "SM", 30, S.SHADOW_MASTERY
+    end
+    if spellId and MAGE_CRIT_IDS[spellId] then
+        local info = MAGE_CRIT_IDS[spellId]
+        return info.kind, info.duration, info.meta
+    end
+    if spellName and spellName == S.IMPROVED_SCORCH.name then
+        return "SCORCH", 30, S.IMPROVED_SCORCH
+    end
+    if spellName and spellName == S.WINTERS_CHILL.name then
+        return "CHILL", 15, S.WINTERS_CHILL
+    end
+    return nil, nil, nil
+end
+
+-- Helper: pick the better of two aura entries (prefers timed entries with longer remaining time)
+local function IsBetterAura(existing, candidate)
+    if not existing then return true end
+    if candidate.hasTimer and not existing.hasTimer then return true end
+    if existing.hasTimer and not candidate.hasTimer then return false end
+    return (candidate.remaining or 0) > (existing.remaining or 0)
 end
 
 -- Query spell cooldown safely in 3.3.5a using localized spell name
@@ -154,7 +200,7 @@ function Trackers:RefreshState()
     st.manaMax = manaMax
     st.manaPct = (mana / manaMax) * 100
 
-    -- Active cast / channel projection (crucial for Stage 3 spell-weaving)
+    -- Active cast / channel projection (crucial for spell-weaving)
     local cName, _, _, _, _, cEnd = UnitCastingInfo("player")
     if cName and cEnd then
         st.castingSpell = cName
@@ -182,12 +228,13 @@ function Trackers:RefreshState()
     local gcdRem = self:GetSpellCD(S.LIFE_TAP.name)
     st.gcdRemaining = (gcdRem <= 1.6) and gcdRem or 0
 
-    -- Scan player buffs once
+    -- Scan player buffs (unbounded up to 100 to avoid missing buffs in full 25-man raids)
     WipeTable(st.playerBuffs)
-    for i = 1, 40 do
+    for i = 1, 100 do
         local name, _, icon, count, _, duration, expTime, _, _, _, spellId = UnitBuff("player", i)
         if not name then break end
-        local rem = (expTime and expTime > 0) and (expTime - now) or 0
+        local hasTimer = (expTime ~= nil and expTime > 0)
+        local rem = hasTimer and (expTime - now) or 0
         if rem < 0 then rem = 0 end
         local entry = {
             name = name,
@@ -196,6 +243,7 @@ function Trackers:RefreshState()
             duration = duration or 0,
             expirationTime = expTime or 0,
             remaining = rem,
+            hasTimer = hasTimer,
             spellId = spellId,
         }
         st.playerBuffs[name] = entry
@@ -204,7 +252,7 @@ function Trackers:RefreshState()
         end
     end
 
-    -- Scan target state & debuffs once
+    -- Scan target state & debuffs (unbounded up to 100 so 25-man raid bosses never clip at 40)
     WipeTable(st.myDebuffs)
     WipeTable(st.anyDebuffs)
 
@@ -212,6 +260,7 @@ function Trackers:RefreshState()
     st.hasHostileTarget = hostile and true or false
 
     if hostile then
+        st.targetGUID = UnitGUID("target")
         local hp = UnitHealth("target") or 0
         local hpMax = UnitHealthMax("target") or 1
         if hpMax <= 0 then hpMax = 1 end
@@ -221,10 +270,11 @@ function Trackers:RefreshState()
         st.isEncounterAdd = ns.BossDetect:IsEncounterAddUnit("target")
         st.needsShadowMastery = st.isBoss or st.isEncounterAdd
 
-        for i = 1, 40 do
+        for i = 1, 100 do
             local name, _, icon, count, _, duration, expTime, caster, _, _, spellId = UnitDebuff("target", i)
             if not name then break end
-            local rem = (expTime and expTime > 0) and (expTime - now) or 0
+            local hasTimer = (expTime ~= nil and expTime > 0)
+            local rem = hasTimer and (expTime - now) or 0
             if rem < 0 then rem = 0 end
             local entry = {
                 name = name,
@@ -233,14 +283,15 @@ function Trackers:RefreshState()
                 duration = duration or 0,
                 expirationTime = expTime or 0,
                 remaining = rem,
+                hasTimer = hasTimer,
                 caster = caster,
                 spellId = spellId,
             }
 
-            if not st.anyDebuffs[name] or rem > st.anyDebuffs[name].remaining then
+            if IsBetterAura(st.anyDebuffs[name], entry) then
                 st.anyDebuffs[name] = entry
             end
-            if spellId and (not st.anyDebuffs[spellId] or rem > st.anyDebuffs[spellId].remaining) then
+            if spellId and IsBetterAura(st.anyDebuffs[spellId], entry) then
                 st.anyDebuffs[spellId] = entry
             end
 
@@ -252,6 +303,7 @@ function Trackers:RefreshState()
             end
         end
     else
+        st.targetGUID = nil
         st.targetHP = 100
         st.isBoss = false
         st.isEncounterAdd = false
@@ -265,6 +317,112 @@ end
 function Trackers:GetLifeTapBuff()
     local buffs = ns.state.playerBuffs
     return buffs[63321] or buffs[S.LIFE_TAP_BUFF.name] or buffs[S.LIFE_TAP.name]
+end
+
+-- Unified +5% Spell Crit debuff lookup (Shadow Mastery from ANY Warlock + optional Mage Scorch / Winter's Chill)
+-- Combines unbounded UnitDebuff scan, direct UnitDebuff(name) fallback, and COMBAT_LOG_EVENT_UNFILTERED tracking.
+function Trackers:GetSpellCritDebuff()
+    local st = ns.state
+    if not st.hasHostileTarget then
+        return nil
+    end
+
+    local now = st.now
+    local respectMage = ns.db and ns.db.respectMageCrit
+    local best = nil
+
+    local function consider(candidate)
+        if not candidate then return end
+        if not best then
+            best = candidate
+            return
+        end
+        if candidate.hasTimer and not best.hasTimer then
+            best = candidate
+        elseif candidate.hasTimer and best.hasTimer and candidate.remaining > best.remaining then
+            best = candidate
+        end
+    end
+
+    -- 1. Check scanned target debuffs by all 5 Shadow Mastery spell IDs + localized name
+    for id in pairs(SHADOW_MASTERY_IDS) do
+        consider(st.anyDebuffs[id])
+    end
+    consider(st.anyDebuffs[S.SHADOW_MASTERY.name])
+
+    if respectMage then
+        consider(st.anyDebuffs[22959])
+        consider(st.anyDebuffs[S.IMPROVED_SCORCH.name])
+        consider(st.anyDebuffs[12579])
+        consider(st.anyDebuffs[S.WINTERS_CHILL.name])
+    end
+
+    -- 2. Direct UnitDebuff("target", spellName) fallback (catches any aura missed by indexed loop)
+    local function checkDirect(meta)
+        if not meta or not meta.name or meta.name == "" then return end
+        local name, _, icon, count, _, duration, expTime, caster, _, _, spellId = UnitDebuff("target", meta.name)
+        if name then
+            local hasTimer = (expTime ~= nil and expTime > 0)
+            local rem = hasTimer and (expTime - now) or 0
+            if rem < 0 then rem = 0 end
+            consider({
+                name = name,
+                icon = icon or meta.icon,
+                count = count or 0,
+                duration = duration or 0,
+                expirationTime = expTime or 0,
+                remaining = rem,
+                hasTimer = hasTimer,
+                caster = caster,
+                spellId = spellId,
+                source = "DIRECT",
+            })
+        end
+    end
+
+    if not best or not best.hasTimer then
+        checkDirect(S.SHADOW_MASTERY)
+        if respectMage then
+            checkDirect(S.IMPROVED_SCORCH)
+            checkDirect(S.WINTERS_CHILL)
+        end
+    end
+
+    -- 3. Combat log companion lookup for this target GUID
+    -- Covers: (a) debuffs hidden past the 40-debuff client visibility cap in 25-man raids,
+    -- and (b) other Warlocks' debuffs where the server returns duration=0 / expirationTime=0.
+    local guid = st.targetGUID
+    local clMap = guid and combatLogCritDebuffs[guid]
+    if clMap then
+        local function considerCL(kind)
+            local rec = clMap[kind]
+            if not rec then return end
+            local rem = rec.expTime - now
+            if rem > 0.05 then
+                consider({
+                    name = rec.name,
+                    icon = rec.icon,
+                    count = rec.count or 0,
+                    duration = rec.duration,
+                    expirationTime = rec.expTime,
+                    remaining = rem,
+                    hasTimer = true,
+                    caster = "raid",
+                    source = "COMBATLOG",
+                })
+            else
+                clMap[kind] = nil
+            end
+        end
+
+        considerCL("SM")
+        if respectMage then
+            considerCL("SCORCH")
+            considerCL("CHILL")
+        end
+    end
+
+    return best
 end
 
 -- Helper: resolve preferred Curse spell metadata for the active spec
@@ -355,27 +513,19 @@ function Trackers:EvaluateTracker(key)
 
     elseif key == "SHADOW_MASTERY" then
         local threshold = ns.db.shadowMasteryThreshold or 10
-        local sm = st.anyDebuffs[S.SHADOW_MASTERY.name]
-
-        local activeCrit = sm
-        if ns.db.respectMageCrit then
-            local scorch = st.anyDebuffs[S.IMPROVED_SCORCH.name]
-            local chill = st.anyDebuffs[S.WINTERS_CHILL.name]
-            if scorch and (not activeCrit or scorch.remaining > activeCrit.remaining) then
-                activeCrit = scorch
-            end
-            if chill and (not activeCrit or chill.remaining > activeCrit.remaining) then
-                activeCrit = chill
-            end
-        end
+        local activeCrit = self:GetSpellCritDebuff()
 
         if activeCrit then
             local flash = nil
-            if st.needsShadowMastery and activeCrit.remaining < threshold then
+            -- Only flash urgent if we have a real timer and it is genuinely below threshold.
+            -- If another player's debuff is active with no exposed timer, keep it calm/active (never urgent).
+            if st.needsShadowMastery and activeCrit.hasTimer and activeCrit.remaining < threshold then
                 flash = "URGENT"
             end
-            return activeCrit.icon or S.SHADOW_MASTERY.icon, activeCrit.remaining, activeCrit.count, true, flash,
-                activeCrit.expirationTime - activeCrit.duration, activeCrit.duration
+            local cdStart = (activeCrit.hasTimer and activeCrit.duration > 0) and (activeCrit.expirationTime - activeCrit.duration) or 0
+            local cdDur = (activeCrit.hasTimer and activeCrit.duration > 0) and activeCrit.duration or 0
+            local dispRem = activeCrit.hasTimer and activeCrit.remaining or 0
+            return activeCrit.icon or S.SHADOW_MASTERY.icon, dispRem, activeCrit.count, true, flash, cdStart, cdDur
         else
             local flash = st.needsShadowMastery and "URGENT" or nil
             return S.SHADOW_MASTERY.icon, 0, 0, false, flash, 0, 0
@@ -395,12 +545,14 @@ function Trackers:EvaluateTracker(key)
 
         if d then
             local flash = nil
-            if not demoBurn and d.remaining <= 2.0 then
+            if not demoBurn and d.hasTimer and d.remaining <= 2.0 then
                 if prefSpell ~= S.CURSE_DOOM or (st.isBoss and st.targetHP > 35) then
                     flash = "READY"
                 end
             end
-            return d.icon, d.remaining, 0, true, flash, d.expirationTime - d.duration, d.duration
+            local cdStart = (d.hasTimer and d.duration > 0) and (d.expirationTime - d.duration) or 0
+            local cdDur = (d.hasTimer and d.duration > 0) and d.duration or 0
+            return d.icon, d.hasTimer and d.remaining or 0, 0, true, flash, cdStart, cdDur
         else
             if prefSpell == S.CURSE_DOOM then
                 local cdRem, cdStart, cdDur = self:GetSpellCD(S.CURSE_DOOM.name)
@@ -447,7 +599,9 @@ function Trackers:EvaluateTracker(key)
             or st.anyDebuffs[S.EARTH_AND_MOON.name]
             or st.anyDebuffs[S.EBON_PLAGUE.name]
         if d then
-            return d.icon, d.remaining, 0, true, nil, d.expirationTime - d.duration, d.duration
+            local cdStart = (d.hasTimer and d.duration > 0) and (d.expirationTime - d.duration) or 0
+            local cdDur = (d.hasTimer and d.duration > 0) and d.duration or 0
+            return d.icon, d.hasTimer and d.remaining or 0, 0, true, nil, cdStart, cdDur
         end
         return S.CURSE_ELEMENTS.icon, 0, 0, false, (st.inCombat and st.hasHostileTarget) and "READY" or nil, 0, 0
 
@@ -645,24 +799,64 @@ function Trackers:Update()
     end
 end
 
--- Track 1-potion-per-combat lockout and instant refresh on target change
+-- Track 1-potion-per-combat lockout, instant target-swap refresh, and raid-wide crit debuffs via Combat Log
 local tFrame = CreateFrame("Frame", "CLC_LOCK_TrackerEvents")
 tFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 tFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 tFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+tFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 
-tFrame:SetScript("OnEvent", function(_, event, unit, spellName)
+tFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local unit, spellName = ...
         if unit == "player" and InCombatLockdown() then
             if spellName == S.WILD_MAGIC_BUFF.name or spellName == S.SPEED_BUFF.name then
                 ns.state.potionLockedInCombat = true
             end
         end
+
     elseif event == "PLAYER_REGEN_ENABLED" then
         ns.state.potionLockedInCombat = false
+        WipeTable(combatLogCritDebuffs)
+
     elseif event == "PLAYER_TARGET_CHANGED" then
         if not ns.testMode then
             Trackers:Update()
+        end
+
+    elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+        -- 3.3.5a CLEU arg order: timestamp(1), subEvent(2), srcGUID(3), srcName(4), srcFlags(5),
+        -- dstGUID(6), dstName(7), dstFlags(8), spellId(9), spellName(10), spellSchool(11), auraType(12), amount(13)
+        local _, subEvent, _, _, _, dstGUID, _, _, spellId, spellName, _, _, amount = ...
+        if not dstGUID then return end
+
+        if subEvent == "UNIT_DIED" then
+            combatLogCritDebuffs[dstGUID] = nil
+            return
+        end
+
+        if subEvent == "SPELL_AURA_APPLIED" or subEvent == "SPELL_AURA_REFRESH" or subEvent == "SPELL_AURA_APPLIED_DOSE" then
+            local kind, dur, meta = ClassifySpellCritDebuff(spellId, spellName)
+            if kind then
+                local entry = combatLogCritDebuffs[dstGUID]
+                if not entry then
+                    entry = {}
+                    combatLogCritDebuffs[dstGUID] = entry
+                end
+                local now = GetTime()
+                entry[kind] = {
+                    expTime = now + dur,
+                    duration = dur,
+                    icon = meta.icon,
+                    name = spellName or meta.name,
+                    count = (subEvent == "SPELL_AURA_APPLIED_DOSE" and amount) or 0,
+                }
+            end
+        elseif subEvent == "SPELL_AURA_REMOVED" then
+            local kind = ClassifySpellCritDebuff(spellId, spellName)
+            if kind and combatLogCritDebuffs[dstGUID] then
+                combatLogCritDebuffs[dstGUID][kind] = nil
+            end
         end
     end
 end)
