@@ -4,6 +4,7 @@ A predictive spell-weaving priority queue and 12-slot combat tracker built speci
 
 **Version:** `1.0.0` | **Interface:** `30300` (3.3.5a) | **Author:** Copper
 
+![CLC_LOCK Panel](https://i.imgur.com/0b9KSYy.png)
 ---
 
 ## Overview
