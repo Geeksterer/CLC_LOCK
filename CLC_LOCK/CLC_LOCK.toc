@@ -1,0 +1,16 @@
+## Interface: 30300
+## Title: CLC Warlock
+## Notes: Predictive spell-weaving priority queue and 12-slot tracker for Warlocks (3.3.5a)
+## Author: Copper
+## Version: 1.0.0
+## SavedVariables: CLC_LOCKDB
+
+Core.lua
+UI.lua
+BossDetect.lua
+Trackers.lua
+Rotation.lua
+Rot_Demo.lua
+Rot_Affli.lua
+Rot_Destro.lua
+Options.lua
