@@ -319,6 +319,16 @@ function Trackers:GetLifeTapBuff()
     return buffs[63321] or buffs[S.LIFE_TAP_BUFF.name] or buffs[S.LIFE_TAP.name]
 end
 
+-- Unified Decimation proc buff lookup (Rank 2: 63167, Rank 1: 63165, then localized name)
+function Trackers:GetDecimationBuff()
+    local buffs = ns.state.playerBuffs
+    local b = buffs[63167] or buffs[63165] or buffs[S.DECIMATION.name]
+    if b and b.hasTimer and b.remaining > 0 then
+        return b
+    end
+    return nil
+end
+
 -- Unified +5% Spell Crit debuff lookup (Shadow Mastery from ANY Warlock + optional Mage Scorch / Winter's Chill)
 -- Combines unbounded UnitDebuff scan, direct UnitDebuff(name) fallback, and COMBAT_LOG_EVENT_UNFILTERED tracking.
 function Trackers:GetSpellCritDebuff()
@@ -619,7 +629,7 @@ function Trackers:EvaluateTracker(key)
         end
 
     elseif key == "DECIMATION" then
-        local b = st.playerBuffs[S.DECIMATION.name]
+        local b = self:GetDecimationBuff()
         if b then
             return S.DECIMATION.icon, b.remaining, 0, true, "PROC", b.expirationTime - b.duration, b.duration
         end
