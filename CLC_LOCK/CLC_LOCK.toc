@@ -2,7 +2,7 @@
 ## Title: CLC Warlock
 ## Notes: Predictive spell-weaving priority queue and 12-slot tracker for Warlocks (3.3.5a)
 ## Author: Copper
-## Version: 1.0.1
+## Version: 1.0.2
 ## SavedVariables: CLC_LOCKDB
 
 Core.lua
