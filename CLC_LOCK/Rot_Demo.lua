@@ -35,7 +35,7 @@ function Demo:PickNext(sim)
         if sim.manaPct <= manaCut and sim.lastWasHardCast then
             return RS.LIFE_TAP_MANA, "READY", "burn_mana<=" .. manaCut .. "%"
         end
-        if sim.decimationRem <= 0 then
+        if sim.decimationRem <= 0.1 then
             if sim.moltenCoreStacks > 0 and sim.moltenCoreRem > 0 then
                 return RS.INCINERATE, "PROC", "proc_decim"
             end
@@ -80,7 +80,7 @@ function Demo:PickNext(sim)
         return RS.CORRUPTION, "READY", "corruption"
     end
 
-    if sim.decimationRem > 0 then
+    if sim.decimationRem > 0.1 then
         return RS.SOUL_FIRE, "PROC", "decimation"
     end
 
