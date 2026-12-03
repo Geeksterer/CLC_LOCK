@@ -151,6 +151,7 @@ end
 function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
     if not spell then return end
 
+    local hadDecimation = (sim.decimationRem > 0.1)
     local castTime = 0
     local gcd = sim.gcd
 
@@ -164,7 +165,7 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
             castTime = 2.5
         else
             castTime = self:GetCastTime(spell)
-            if spell == RS.SOUL_FIRE and sim.decimationRem > 0 and not ns.state.playerBuffs[ns.Spells.DECIMATION.name] then
+            if spell == RS.SOUL_FIRE and sim.decimationRem > 0 and not ns.Trackers:GetDecimationBuff() then
                 castTime = castTime * 0.6
             elseif spell == RS.INCINERATE and sim.moltenCoreStacks > 0 and not ns.state.playerBuffs[ns.Spells.MOLTEN_CORE.name] then
                 castTime = castTime * 0.7
@@ -202,13 +203,13 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
             end
             sim.shadowEmbraceRem = 12
             sim.shadowEmbraceStacks = (sim.shadowEmbraceStacks < 3) and (sim.shadowEmbraceStacks + 1) or 3
-        elseif spec == "DEMONOLOGY" and sim.targetHP <= 35 then
+        elseif spec == "DEMONOLOGY" and not isFromCurrentCast and hadDecimation and sim.targetHP <= 35 then
             sim.decimationRem = 10
         end
 
     elseif spell == RS.SOUL_FIRE then
         if spec == "DEMONOLOGY" then
-            if sim.targetHP <= 35 then
+            if not isFromCurrentCast and hadDecimation and sim.targetHP <= 35 then
                 sim.decimationRem = 10
             end
             if sim.moltenCoreStacks > 0 then
@@ -219,7 +220,7 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
 
     elseif spell == RS.INCINERATE then
         if spec == "DEMONOLOGY" then
-            if sim.targetHP <= 35 then
+            if not isFromCurrentCast and hadDecimation and sim.targetHP <= 35 then
                 sim.decimationRem = 10
             end
             if sim.moltenCoreStacks > 0 then
@@ -321,7 +322,7 @@ function Rotation:BuildSimState(spec)
 
     -- Unified Life Tap Glyph buff lookup (63321 first, then name)
     local ltBuff = ns.Trackers:GetLifeTapBuff()
-    local decBuff = myBuff(S.DECIMATION)
+    local decBuff = ns.Trackers:GetDecimationBuff()
     local mcBuff = myBuff(S.MOLTEN_CORE)
     local stBuff = myBuff(S.SHADOW_TRANCE)
     local bdBuff = myBuff(S.BACKDRAFT)
@@ -389,8 +390,6 @@ function Rotation:BuildSimState(spec)
             end
             if spec == "AFFLICTION" and sim.corruptionRem > 0 then
                 sim.corruptionRem = 18
-            elseif spec == "DEMONOLOGY" and sim.targetHP <= 35 and sim.decimationRem < 8 then
-                sim.decimationRem = 10
             end
         end
         if self.inFlight.HAUNT and self.inFlight.HAUNT > now then
@@ -399,16 +398,6 @@ function Rotation:BuildSimState(spec)
             end
             if spec == "AFFLICTION" and sim.corruptionRem > 0 then
                 sim.corruptionRem = 18
-            end
-        end
-        if self.inFlight.SOUL_FIRE and self.inFlight.SOUL_FIRE > now then
-            if spec == "DEMONOLOGY" and sim.targetHP <= 35 and sim.decimationRem < 8 then
-                sim.decimationRem = 10
-            end
-        end
-        if self.inFlight.INCINERATE and self.inFlight.INCINERATE > now then
-            if spec == "DEMONOLOGY" and sim.targetHP <= 35 and sim.decimationRem < 8 then
-                sim.decimationRem = 10
             end
         end
     end
@@ -520,6 +509,7 @@ rFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 rFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
 rFrame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 rFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+rFrame:RegisterEvent("UNIT_AURA")
 rFrame:RegisterEvent("UNIT_SPELLCAST_START")
 rFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
 rFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
@@ -532,8 +522,6 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
     elseif event == "PLAYER_TARGET_CHANGED" then
         Rotation.inFlight.SHADOW_BOLT = nil
         Rotation.inFlight.HAUNT = nil
-        Rotation.inFlight.SOUL_FIRE = nil
-        Rotation.inFlight.INCINERATE = nil
         Rotation.inFlightTargetGUID = UnitGUID("target")
         if not ns.testMode and ns.Trackers then
             ns.Trackers:RefreshState()
@@ -541,6 +529,14 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
         end
 
     elseif unit == "player" then
+        if event == "UNIT_AURA" then
+            if not ns.testMode and ns.Trackers then
+                ns.Trackers:Update()
+                Rotation:Update()
+            end
+            return
+        end
+
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
             local now = GetTime()
             Rotation.inFlightTargetGUID = UnitGUID("target")
@@ -548,10 +544,6 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
                 Rotation.inFlight.SHADOW_BOLT = now + 1.3
             elseif spellName == RS.HAUNT.name then
                 Rotation.inFlight.HAUNT = now + 1.4
-            elseif spellName == RS.SOUL_FIRE.name then
-                Rotation.inFlight.SOUL_FIRE = now + 1.3
-            elseif spellName == RS.INCINERATE.name then
-                Rotation.inFlight.INCINERATE = now + 1.2
             elseif spellName == RS.CURSE_DOOM.name then
                 Rotation.doomCastTime = now + 1.0
             end
