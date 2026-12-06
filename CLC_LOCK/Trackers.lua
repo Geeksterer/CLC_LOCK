@@ -11,6 +11,7 @@ local UnitBuff = UnitBuff
 local UnitDebuff = UnitDebuff
 local UnitExists = UnitExists
 local UnitIsDead = UnitIsDead
+local UnitIsDeadOrGhost = UnitIsDeadOrGhost
 local UnitCanAttack = UnitCanAttack
 local UnitGUID = UnitGUID
 local UnitHealth = UnitHealth
@@ -19,11 +20,21 @@ local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
 local UnitCastingInfo = UnitCastingInfo
 local UnitChannelInfo = UnitChannelInfo
+local IsMounted = IsMounted
+local UnitOnTaxi = UnitOnTaxi
+local UnitHasVehicleUI = UnitHasVehicleUI
+local UnitInVehicle = UnitInVehicle
 local GetInventoryItemCooldown = GetInventoryItemCooldown
 local GetInventoryItemTexture = GetInventoryItemTexture
+local GetInventoryItemLink = GetInventoryItemLink
 local GetItemCount = GetItemCount
 local GetItemCooldown = GetItemCooldown
+local GetNumSkillLines = GetNumSkillLines
+local GetSkillLineInfo = GetSkillLineInfo
 local InCombatLockdown = InCombatLockdown
+local tonumber = tonumber
+local strlower = string.lower
+local strfind = string.find
 
 -- Localized 3.3.5a spell names & icons cached once via GetSpellInfo
 local function SpellMeta(spellID, fallbackName)
@@ -46,12 +57,11 @@ local S = {
     CURSE_ELEMENTS      = SpellMeta(1490,  "Curse of the Elements"),
     CURSE_TONGUES       = SpellMeta(1714,  "Curse of Tongues"),
     CURSE_WEAKNESS      = SpellMeta(702,   "Curse of Weakness"),
+    CURSE_EXHAUSTION    = SpellMeta(18223, "Curse of Exhaustion"),
     SHADOW_MASTERY      = SpellMeta(17800, "Shadow Mastery"),
     SHADOW_EMBRACE      = SpellMeta(32386, "Shadow Embrace"),
     IMPROVED_SCORCH     = SpellMeta(22959, "Improved Scorch"),
     WINTERS_CHILL       = SpellMeta(12579, "Winter's Chill"),
-    EARTH_AND_MOON      = SpellMeta(48506, "Earth and Moon"),
-    EBON_PLAGUE         = SpellMeta(51735, "Ebon Plague"),
 
     -- Self Buffs, Procs & Cooldowns
     LIFE_TAP            = SpellMeta(1454,  "Life Tap"),
@@ -68,6 +78,14 @@ local S = {
     CHAOS_BOLT          = SpellMeta(50796, "Chaos Bolt"),
     FEL_ARMOR           = SpellMeta(47893, "Fel Armor"),
     SHADOWFLAME         = SpellMeta(47897, "Shadowflame"),
+    FEL_DOMINATION      = SpellMeta(18708, "Fel Domination"),
+    SUMMON_FELGUARD     = SpellMeta(30146, "Summon Felguard"),
+    SUMMON_FELHUNTER    = SpellMeta(691,   "Summon Felhunter"),
+    SUMMON_IMP          = SpellMeta(688,   "Summon Imp"),
+
+    -- Raid Haste Buffs (for TTD Heroism/Bloodlust normalization)
+    HEROISM             = SpellMeta(32182, "Heroism"),
+    BLOODLUST           = SpellMeta(2825,  "Bloodlust"),
 
     -- Engineering Gloves & Potions
     HYPERSPEED          = SpellMeta(54758, "Hyperspeed Acceleration"),
@@ -80,6 +98,17 @@ local S = {
     ARCANE_TORRENT      = SpellMeta(28730, "Arcane Torrent"),
 }
 ns.Spells = S
+
+-- Localized Engineering profession name (4036 = Apprentice Engineering)
+local ENG_SKILL_NAME = GetSpellInfo(4036) or "Engineering"
+local ENG_GRAND_MASTER_NAME = GetSpellInfo(51306) or ""
+local HYPERSPEED_ENCHANT_ID = 3604
+
+-- Hidden tooltip used to verify Hyperspeed Accelerators on equipped gloves (slot 10)
+local scanTooltip = CreateFrame("GameTooltip", "CLC_LOCK_ScanTooltip", nil, "GameTooltipTemplate")
+scanTooltip:SetOwner(WorldFrame, "ANCHOR_NONE")
+
+Trackers.hasEngGloves = false
 
 -- All 5 Improved Shadow Bolt debuff IDs (Ranks 1-5) + Mage +5% Spell Crit equivalents
 local SHADOW_MASTERY_IDS = {
@@ -122,6 +151,12 @@ ns.state = {
     hasHostileTarget = false,
     targetGUID = nil,
     targetHP = 100,
+    targetTTD = nil,
+    lustRemaining = 0,
+    hasLivingPet = false,
+    needsPet = false,
+    aoeMode = false,
+    aoeSpell = nil,
     needsShadowMastery = false,
     isBoss = false,
     isEncounterAdd = false,
@@ -143,6 +178,77 @@ local function WipeTable(t)
     for k in pairs(t) do
         t[k] = nil
     end
+end
+
+-- In 3.3.5a, GetSpellInfo(spellName) returns non-nil only if the spell is learned in the active spellbook
+function Trackers:PlayerKnowsSpell(spellID)
+    local name = GetSpellInfo(spellID)
+    if not name or name == "" then
+        return false
+    end
+    return (GetSpellInfo(name) ~= nil)
+end
+
+-- Verify player has Engineering (>=400) AND equipped gloves (slot 10) have Hyperspeed Accelerators
+function Trackers:CheckEngineeringGloves()
+    local hasEngineering = false
+    local numSkills = (GetNumSkillLines and GetNumSkillLines()) or 0
+
+    if numSkills > 0 then
+        for i = 1, numSkills do
+            local skillName, isHeader, _, skillRank = GetSkillLineInfo(i)
+            if not isHeader and skillName == ENG_SKILL_NAME then
+                if (skillRank or 0) >= 400 then
+                    hasEngineering = true
+                end
+                break
+            end
+        end
+    else
+        -- Skill lines not yet populated right at login: spellbook fallback
+        if ENG_GRAND_MASTER_NAME ~= "" and GetSpellInfo(ENG_GRAND_MASTER_NAME) ~= nil then
+            hasEngineering = true
+        end
+    end
+
+    if not hasEngineering then
+        self.hasEngGloves = false
+        return false
+    end
+
+    local link = GetInventoryItemLink("player", 10)
+    if not link then
+        self.hasEngGloves = false
+        return false
+    end
+
+    local enchantID = tonumber(link:match("item:%d+:(%d+)"))
+    if enchantID == HYPERSPEED_ENCHANT_ID then
+        self.hasEngGloves = true
+        return true
+    end
+
+    -- Tooltip fallback in case of custom/non-standard enchant ID representation
+    scanTooltip:ClearLines()
+    scanTooltip:SetInventoryItem("player", 10)
+    local hyperLower = strlower(S.HYPERSPEED.name or "hyperspeed")
+    local numLines = scanTooltip:NumLines() or 0
+    for i = 1, numLines do
+        local left = _G["CLC_LOCK_ScanTooltipTextLeft" .. i]
+        local text = left and left:GetText()
+        if text and text ~= "" then
+            local low = strlower(text)
+            if strfind(low, "hyperspeed", 1, true)
+                or (hyperLower ~= "" and strfind(low, hyperLower, 1, true))
+                or (strfind(low, "haste rating by 340", 1, true) and strfind(low, "use:", 1, true)) then
+                self.hasEngGloves = true
+                return true
+            end
+        end
+    end
+
+    self.hasEngGloves = false
+    return false
 end
 
 -- Classify a spellId/spellName as SM / SCORCH / CHILL
@@ -185,6 +291,43 @@ function Trackers:GetSpellCD(spellName)
     return rem, start, duration
 end
 
+-- Unified Life Tap Glyph buff lookup (Spell ID 63321 first, then localized name)
+function Trackers:GetLifeTapBuff()
+    local buffs = ns.state.playerBuffs
+    return buffs[63321] or buffs[S.LIFE_TAP_BUFF.name] or buffs[S.LIFE_TAP.name]
+end
+
+-- Unified Decimation proc buff lookup (Rank 2: 63167, Rank 1: 63165, then localized name)
+function Trackers:GetDecimationBuff()
+    local buffs = ns.state.playerBuffs
+    local b = buffs[63167] or buffs[63165] or buffs[S.DECIMATION.name]
+    if b and b.hasTimer and b.remaining > 0 then
+        return b
+    end
+    return nil
+end
+
+-- Active Heroism (32182) / Bloodlust (2825) remaining duration on player
+function Trackers:GetLustRemaining()
+    local buffs = ns.state.playerBuffs
+    local b = buffs[32182] or buffs[2825] or buffs[S.HEROISM.name] or buffs[S.BLOODLUST.name]
+    if b and b.hasTimer and b.remaining > 0 then
+        return b.remaining
+    end
+    return 0
+end
+
+-- Look up any active Warlock curse cast by the player on the current target
+function Trackers:GetMyCurseDebuff()
+    local my = ns.state.myDebuffs
+    return my[S.CURSE_DOOM.name]
+        or my[S.CURSE_AGONY.name]
+        or my[S.CURSE_ELEMENTS.name]
+        or my[S.CURSE_TONGUES.name]
+        or my[S.CURSE_WEAKNESS.name]
+        or my[S.CURSE_EXHAUSTION.name]
+end
+
 -- Single-pass aura & unit state capture
 function Trackers:RefreshState()
     local st = ns.state
@@ -199,6 +342,16 @@ function Trackers:RefreshState()
     st.mana = mana
     st.manaMax = manaMax
     st.manaPct = (mana / manaMax) * 100
+
+    -- Living pet status (suppressed while mounted, in vehicle, on taxi, or dead)
+    local hasPet = (UnitExists("pet") and not UnitIsDead("pet") and (UnitHealth("pet") or 0) > 0) and true or false
+    local suppressPet = (IsMounted and IsMounted())
+        or (UnitOnTaxi and UnitOnTaxi("player"))
+        or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
+        or (UnitHasVehicleUI and UnitHasVehicleUI("player"))
+        or (UnitInVehicle and UnitInVehicle("player"))
+    st.hasLivingPet = hasPet
+    st.needsPet = (not hasPet) and (not suppressPet)
 
     -- Active cast / channel projection (crucial for spell-weaving)
     local cName, _, _, _, _, cEnd = UnitCastingInfo("player")
@@ -252,6 +405,15 @@ function Trackers:RefreshState()
         end
     end
 
+    st.lustRemaining = self:GetLustRemaining()
+
+    -- Sample boss1..boss4 health for TTD even while swapped onto encounter adds
+    if st.inCombat and ns.BossDetect and ns.BossDetect.RecordUnitHealth then
+        for i = 1, 4 do
+            ns.BossDetect:RecordUnitHealth("boss" .. i, now, st.lustRemaining)
+        end
+    end
+
     -- Scan target state & debuffs (unbounded up to 100 so 25-man raid bosses never clip at 40)
     WipeTable(st.myDebuffs)
     WipeTable(st.anyDebuffs)
@@ -269,6 +431,14 @@ function Trackers:RefreshState()
         st.isBoss = ns.BossDetect:IsBossUnit("target")
         st.isEncounterAdd = ns.BossDetect:IsEncounterAddUnit("target")
         st.needsShadowMastery = st.isBoss or st.isEncounterAdd
+
+        -- Record target health & compute TTD (for any hostile target during combat)
+        if st.inCombat and ns.BossDetect and ns.BossDetect.RecordUnitHealth then
+            ns.BossDetect:RecordUnitHealth("target", now, st.lustRemaining)
+            st.targetTTD = ns.BossDetect:GetUnitTTD("target", now, st.lustRemaining)
+        else
+            st.targetTTD = nil
+        end
 
         for i = 1, 100 do
             local name, _, icon, count, _, duration, expTime, caster, _, _, spellId = UnitDebuff("target", i)
@@ -305,28 +475,13 @@ function Trackers:RefreshState()
     else
         st.targetGUID = nil
         st.targetHP = 100
+        st.targetTTD = nil
         st.isBoss = false
         st.isEncounterAdd = false
         st.needsShadowMastery = false
     end
 
     return st
-end
-
--- Unified Life Tap Glyph buff lookup (Spell ID 63321 first, then localized name)
-function Trackers:GetLifeTapBuff()
-    local buffs = ns.state.playerBuffs
-    return buffs[63321] or buffs[S.LIFE_TAP_BUFF.name] or buffs[S.LIFE_TAP.name]
-end
-
--- Unified Decimation proc buff lookup (Rank 2: 63167, Rank 1: 63165, then localized name)
-function Trackers:GetDecimationBuff()
-    local buffs = ns.state.playerBuffs
-    local b = buffs[63167] or buffs[63165] or buffs[S.DECIMATION.name]
-    if b and b.hasTimer and b.remaining > 0 then
-        return b
-    end
-    return nil
 end
 
 -- Unified +5% Spell Crit debuff lookup (Shadow Mastery from ANY Warlock + optional Mage Scorch / Winter's Chill)
@@ -447,6 +602,16 @@ local function GetPreferredCurseSpell()
     end
 end
 
+-- Helper: check Curse of Doom boss + 65s TTD eligibility for tracker readiness glow
+local function IsDoomTargetEligible(st)
+    if not st.isBoss then return false end
+    local minTTD = (ns.BossDetect and ns.BossDetect.COD_MIN_TTD) or 65
+    if st.targetTTD ~= nil and st.targetTTD < minTTD then
+        return false
+    end
+    return true
+end
+
 -- Helper: evaluate a single tracker key -> (icon, remaining, stacks, isActive, flashMode, cdStart, cdDur)
 function Trackers:EvaluateTracker(key)
     if not key or key == "NONE" then
@@ -524,12 +689,11 @@ function Trackers:EvaluateTracker(key)
     elseif key == "SHADOW_MASTERY" then
         local threshold = ns.db.shadowMasteryThreshold or 10
         local activeCrit = self:GetSpellCritDebuff()
+        local trackSM = st.needsShadowMastery and (not st.aoeMode or st.isBoss)
 
         if activeCrit then
             local flash = nil
-            -- Only flash urgent if we have a real timer and it is genuinely below threshold.
-            -- If another player's debuff is active with no exposed timer, keep it calm/active (never urgent).
-            if st.needsShadowMastery and activeCrit.hasTimer and activeCrit.remaining < threshold then
+            if trackSM and activeCrit.hasTimer and activeCrit.remaining < threshold then
                 flash = "URGENT"
             end
             local cdStart = (activeCrit.hasTimer and activeCrit.duration > 0) and (activeCrit.expirationTime - activeCrit.duration) or 0
@@ -537,52 +701,52 @@ function Trackers:EvaluateTracker(key)
             local dispRem = activeCrit.hasTimer and activeCrit.remaining or 0
             return activeCrit.icon or S.SHADOW_MASTERY.icon, dispRem, activeCrit.count, true, flash, cdStart, cdDur
         else
-            local flash = st.needsShadowMastery and "URGENT" or nil
+            local flash = trackSM and "URGENT" or nil
             return S.SHADOW_MASTERY.icon, 0, 0, false, flash, 0, 0
         end
 
     elseif key == "CURSE" then
         local prefSpell = GetPreferredCurseSpell()
-        local d = st.myDebuffs[S.CURSE_DOOM.name]
-            or st.myDebuffs[S.CURSE_AGONY.name]
-            or st.anyDebuffs[S.CURSE_ELEMENTS.name]
-            or st.myDebuffs[S.CURSE_TONGUES.name]
-            or st.myDebuffs[S.CURSE_WEAKNESS.name]
+        -- Prioritize player's own active curse first, then another Warlock's CoE (strictly CoE)
+        local myCurse = self:GetMyCurseDebuff()
+        local otherCoE = (not myCurse) and st.anyDebuffs[S.CURSE_ELEMENTS.name] or nil
 
-        if not d and prefSpell == S.CURSE_ELEMENTS then
-            d = st.anyDebuffs[S.EARTH_AND_MOON.name] or st.anyDebuffs[S.EBON_PLAGUE.name]
-        end
-
-        if d then
+        if myCurse then
             local flash = nil
-            if not demoBurn and d.hasTimer and d.remaining <= 2.0 then
-                if prefSpell ~= S.CURSE_DOOM or (st.isBoss and st.targetHP > 35) then
+            if not demoBurn and myCurse.hasTimer and myCurse.remaining <= 2.0 then
+                if prefSpell ~= S.CURSE_DOOM or IsDoomTargetEligible(st) then
                     flash = "READY"
                 end
             end
-            local cdStart = (d.hasTimer and d.duration > 0) and (d.expirationTime - d.duration) or 0
-            local cdDur = (d.hasTimer and d.duration > 0) and d.duration or 0
-            return d.icon, d.hasTimer and d.remaining or 0, 0, true, flash, cdStart, cdDur
+            local cdStart = (myCurse.hasTimer and myCurse.duration > 0) and (myCurse.expirationTime - myCurse.duration) or 0
+            local cdDur = (myCurse.hasTimer and myCurse.duration > 0) and myCurse.duration or 0
+            return myCurse.icon, myCurse.hasTimer and myCurse.remaining or 0, 0, true, flash, cdStart, cdDur
         else
-            if prefSpell == S.CURSE_DOOM then
+            -- Player has no curse on target: determine effective curse (handles CoE fallback when another Lock covers CoE)
+            local targetSpell = prefSpell
+            if prefSpell == S.CURSE_ELEMENTS and otherCoE then
+                targetSpell = (spec == "AFFLICTION") and S.CURSE_AGONY or S.CURSE_DOOM
+            end
+
+            if targetSpell == S.CURSE_DOOM then
                 local cdRem, cdStart, cdDur = self:GetSpellCD(S.CURSE_DOOM.name)
                 if cdDur and cdDur > 1.6 and cdRem > 0.1 then
-                    return prefSpell.icon, cdRem, 0, false, nil, cdStart, cdDur
+                    return targetSpell.icon, cdRem, 0, false, nil, cdStart, cdDur
                 end
                 local flash = nil
-                if st.inCombat and st.hasHostileTarget and st.isBoss and st.targetHP > 35 then
+                if st.inCombat and st.hasHostileTarget and not demoBurn and IsDoomTargetEligible(st) then
                     flash = "READY"
                 end
-                return prefSpell.icon, 0, 0, false, flash, 0, 0
+                return targetSpell.icon, 0, 0, false, flash, 0, 0
             end
 
             local flash = nil
             if st.inCombat and st.hasHostileTarget then
-                if not demoBurn or prefSpell == S.CURSE_ELEMENTS then
+                if not demoBurn or targetSpell == S.CURSE_ELEMENTS then
                     flash = "READY"
                 end
             end
-            return prefSpell.icon, 0, 0, false, flash, 0, 0
+            return targetSpell.icon, 0, 0, false, flash, 0, 0
         end
 
     elseif key == "CURSE_DOOM" then
@@ -594,7 +758,7 @@ function Trackers:EvaluateTracker(key)
         if cdDur and cdDur > 1.6 and cdRem > 0.1 then
             return S.CURSE_DOOM.icon, cdRem, 0, false, nil, cdStart, cdDur
         end
-        local flash = (st.inCombat and st.hasHostileTarget and st.isBoss and st.targetHP > 35) and "READY" or nil
+        local flash = (st.inCombat and st.hasHostileTarget and not demoBurn and IsDoomTargetEligible(st)) and "READY" or nil
         return S.CURSE_DOOM.icon, 0, 0, false, flash, 0, 0
 
     elseif key == "CURSE_AGONY" then
@@ -605,9 +769,8 @@ function Trackers:EvaluateTracker(key)
         return S.CURSE_AGONY.icon, 0, 0, false, nil, 0, 0
 
     elseif key == "CURSE_ELEMENTS" then
-        local d = st.anyDebuffs[S.CURSE_ELEMENTS.name]
-            or st.anyDebuffs[S.EARTH_AND_MOON.name]
-            or st.anyDebuffs[S.EBON_PLAGUE.name]
+        -- Strictly Curse of the Elements (never Ebon Plague / Earth and Moon)
+        local d = st.myDebuffs[S.CURSE_ELEMENTS.name] or st.anyDebuffs[S.CURSE_ELEMENTS.name]
         if d then
             local cdStart = (d.hasTimer and d.duration > 0) and (d.expirationTime - d.duration) or 0
             local cdDur = (d.hasTimer and d.duration > 0) and d.duration or 0
@@ -670,6 +833,15 @@ function Trackers:EvaluateTracker(key)
         end
         return S.FEL_ARMOR.icon, 0, 0, false, "URGENT", 0, 0
 
+    elseif key == "PET" then
+        local icon = (spec == "DEMONOLOGY" and S.SUMMON_FELGUARD.icon)
+            or (spec == "AFFLICTION" and S.SUMMON_FELHUNTER.icon)
+            or S.SUMMON_IMP.icon
+        if st.hasLivingPet then
+            return icon, 0, 0, true, nil, 0, 0
+        end
+        return icon, 0, 0, false, st.needsPet and "URGENT" or nil, 0, 0
+
     -- === COOLDOWNS & HYBRID BUFFS ===
 
     elseif key == "METAMORPHOSIS" then
@@ -697,11 +869,15 @@ function Trackers:EvaluateTracker(key)
         return S.IMMOLATION_AURA.icon, 0, 0, inMeta, inMeta and "READY" or nil, 0, 0
 
     elseif key == "DEMONIC_EMPOWERMENT" then
+        if ns.db.trackDemonicEmpowerment == false or not self:PlayerKnowsSpell(47193) then
+            return nil
+        end
         local cdRem, cdStart, cdDur = self:GetSpellCD(S.DEMONIC_EMPOWERMENT.name)
         if cdRem > 1.5 then
             return S.DEMONIC_EMPOWERMENT.icon, cdRem, 0, false, nil, cdStart, cdDur
         end
-        return S.DEMONIC_EMPOWERMENT.icon, 0, 0, true, nil, 0, 0
+        local flash = (st.inCombat and st.hasLivingPet) and "READY" or nil
+        return S.DEMONIC_EMPOWERMENT.icon, 0, 0, st.hasLivingPet, flash, 0, 0
 
     elseif key == "CONFLAGRATE" then
         local cdRem, cdStart, cdDur = self:GetSpellCD(S.CONFLAGRATE.name)
@@ -719,6 +895,9 @@ function Trackers:EvaluateTracker(key)
         return S.CHAOS_BOLT.icon, 0, 0, true, (st.inCombat and st.hasHostileTarget) and "READY" or nil, 0, 0
 
     elseif key == "ENG_GLOVES" then
+        if not self.hasEngGloves then
+            return nil
+        end
         local b = st.playerBuffs[S.HYPERSPEED.name]
         if b then
             return S.HYPERSPEED.icon, b.remaining, 0, true, "PROC", b.expirationTime - b.duration, b.duration
@@ -809,15 +988,38 @@ function Trackers:Update()
     end
 end
 
--- Track 1-potion-per-combat lockout, instant target-swap refresh, and raid-wide crit debuffs via Combat Log
+-- Track potion lockout, Engineering gloves, living pet, target swaps, and raid crit debuffs
 local tFrame = CreateFrame("Frame", "CLC_LOCK_TrackerEvents")
+tFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+tFrame:RegisterEvent("UNIT_INVENTORY_CHANGED")
+tFrame:RegisterEvent("SKILL_LINES_CHANGED")
+tFrame:RegisterEvent("SPELLS_CHANGED")
+tFrame:RegisterEvent("UNIT_PET")
 tFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 tFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 tFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 tFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 
 tFrame:SetScript("OnEvent", function(_, event, ...)
-    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+    if event == "PLAYER_ENTERING_WORLD" or event == "SKILL_LINES_CHANGED" or event == "SPELLS_CHANGED" then
+        Trackers:CheckEngineeringGloves()
+
+    elseif event == "UNIT_INVENTORY_CHANGED" then
+        local unit = ...
+        if unit == "player" then
+            Trackers:CheckEngineeringGloves()
+        end
+
+    elseif event == "UNIT_PET" then
+        local unit = ...
+        if unit == "player" and not ns.testMode then
+            Trackers:Update()
+            if ns.Rotation and ns.Rotation.Update then
+                ns.Rotation:Update()
+            end
+        end
+
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, spellName = ...
         if unit == "player" and InCombatLockdown() then
             if spellName == S.WILD_MAGIC_BUFF.name or spellName == S.SPEED_BUFF.name then
