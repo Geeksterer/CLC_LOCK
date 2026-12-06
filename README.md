@@ -46,16 +46,17 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
 
 ### Spec-Specific Rotation Intelligence
 - **Demonology**
-  - Tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds), Curse, `Immolate`, and `Corruption` (feeding `Molten Core`).
+  - Tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds when `Improved Shadow Bolt` is talented), Curse, `Immolate`, and `Corruption` (feeding `Molten Core`).
   - **Accurate Decimation Proc Handling:** Under `<= 35%` HP, waits for the real `Decimation` buff (Ranks 1 & 2) to land before recommending `Soul Fire`—prompting `Shadow Bolt` (or `Incinerate` with Molten Core) first to trigger the proc, then prioritizing `Soul Fire` filler on both adds and bosses until `Decimation` expires.
   - **Off-GCD Demonic Empowerment:** Automatically prompts `Demonic Empowerment` (`DE`) in combat without shifting your GCD queue whenever it is talented, off cooldown, and your pet is alive. Can be disabled in the Demonology config tab.
   - **Under-20% Burn Phase (Configurable):** Automatically suppresses `Immolate`, `Corruption`, and damage curses below 20% target HP to spam `Soul Fire`, only weaving `Curse of the Elements` (if preferred and missing), `Shadow Bolt` (to maintain `Shadow Mastery` or proc `Decimation`), and `Life Tap`.
 - **Affliction**
+  - **Shadow Mastery Upkeep:** Automatically tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds when `Improved Shadow Bolt` is talented), opening with `Shadow Bolt` before `Corruption` when missing and weaving refreshes throughout the fight (including execute).
   - **Corruption Failsafe:** Protects your Corruption snapshot by triggering urgent refresh alerts (`<= 4s`) via `Haunt`, `Drain Soul`, or `Shadow Bolt`.
   - **Haunt 3-Second Rule:** Prompts `Haunt` at `<= 3s` remaining (configurable) to cover cast and travel time so `Haunt` and `Shadow Embrace` never drop.
   - **Execute Indicators:** Highlights Death's Embrace at `<= 35%` HP and switches filler to `Drain Soul` at `<= 25%` HP while continuing to alert for `Haunt`, `UA`, `Curse`, and `Shadow Mastery` weaves without breaking channel tracking.
 - **Destruction**
-  - Tracks `Immolate` (no-clip), `Conflagrate` on CD, `Chaos Bolt` on CD, `Backdraft` stacks, Curse, `Life Tap`, `Shadow Mastery` (when Improved Shadow Bolt is talented), and `Incinerate` filler.
+  - Tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds whenever `Improved Shadow Bolt` is talented; skipped automatically if untalented), `Immolate` (no-clip), `Conflagrate` on CD, `Chaos Bolt` on CD, `Backdraft` stacks, Curse, `Life Tap`, and `Incinerate` filler.
 
 ### Reactive AoE Mode
 - **Automatic Activation:** Casting **Seed of Corruption**, **Hellfire**, or **Rain of Fire** automatically switches the HUD into **AoE Mode** for a rolling `4.5s` grace window. Tab-targeting between mobs and weaving cooldowns or `Life Tap` keeps AoE Mode active; casting any single-target rotational spell breaks out immediately.
@@ -63,7 +64,7 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
   1. **Missing Pet** recovery (`Fel Domination` → spec pet).
   2. **Emergency / Low Mana** `Life Tap` and **Life Tap Glyph Buff** refreshes.
   3. **Demonic Empowerment** (Demonology, off-GCD, when talented & enabled).
-  4. **Boss-Only Shadow Mastery (`< 10s`):** Reminds you to weave `Shadow Bolt` on bosses (ignored on adds/trash during AoE); refreshing boss `Shadow Mastery` keeps AoE Mode active.
+  4. **Boss-Only Shadow Mastery (`< 10s`):** Across all three specs (when `Improved Shadow Bolt` is talented), reminds you to weave `Shadow Bolt` on bosses (ignored on adds/trash during AoE); refreshing boss `Shadow Mastery` keeps AoE Mode active.
 
 ### Unified Curse Logic & Heroism-Adjusted Time-To-Die (TTD)
 - **Manual Curse Protection:** If **you** already have any Warlock curse on the target (`Doom`, `Agony`, `Elements`, `Tongues`, `Weakness`, or `Exhaustion`), the addon suppresses all curse prompts so manual mid-fight curse swaps are never overwritten.
@@ -83,7 +84,7 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
 
 ### Smart Boss & Encounter-Add Detection
 - **Boss & Encounter-Add Awareness:** Recognizes WotLK raid bosses (ICC, Ruby Sanctum, ToC/ToGC, Ulduar, Naxxramas, OS, EoE, Onyxia, VoA, plus Heroic Training Dummies) and encounter adds (Bone Spikes, Blood Beasts, Oozes, Val'kyrs, Raging Spirits, Living Embers, etc.).
-- **Raid-Wide Shadow Mastery Tracking:** Combines unbounded aura scans with a combat-log companion tracker so other Warlocks' `Shadow Mastery` (and optional Fire/Frost Mage `Improved Scorch` / `Winter's Chill`) is tracked reliably even past the 40-debuff client cap or when server timers are omitted.
+- **All-Spec, Raid-Wide Shadow Mastery Tracking:** Tracks `Shadow Mastery` across **Demonology, Affliction, and Destruction** whenever `Improved Shadow Bolt` is talented (and skips prompts automatically if untalented). Combines unbounded aura scans with a combat-log companion tracker so other Warlocks' `Shadow Mastery` (and optional Fire/Frost Mage `Improved Scorch` / `Winter's Chill`) is tracked reliably even past the 40-debuff client cap or when server timers are omitted.
 
 ### 12 Configurable Tracker Slots per Spec
 - **Left Grid (Slots 1–6):** Target debuffs (`Corruption`, `Immolate`, `Unstable Affliction`, `Haunt`, Auto/Specific Curses, `Shadow Mastery`, `Shadow Embrace`).
@@ -197,7 +198,7 @@ Every slot can be customized or set to `(Empty / Hidden)` per spec inside `/clcl
 - **Heroism / Bloodlust-Aware Time-To-Die (TTD) Engine:** Added a rolling-window TTD estimator for all hostile targets (sampling `target` and `boss1`–`boss4`), normalizing DPS against Heroism (`32182`) and Bloodlust (`2825`) with a two-stage ramp-down projection and a 10% HP floor for The Lich King (`36597`). Replaced the old `> 35%` HP rule on `Curse of Doom` with **`TTD >= 65s`**.
 - **Docked TTD Badge:** Added an auto-hiding TTD readout beneath the Execute/HP% box (hidden whenever uncertain, color-coded for CoD readiness, toggleable in General options).
 - **Top Target Cast Bar & Defile Target Pill:** Added an auto-hiding cast bar above the HUD paired with a class-colored target-of-target pill that polls `UNIT_TARGET` and per-frame ticks to catch boss target snaps immediately, flashing red **`» YOU «`** when targeting you (toggleable in General options).
-- **Reactive AoE Mode:** Casting `Seed of Corruption`, `Hellfire`, or `Rain of Fire` enters AoE Mode (`AOE <HP%>` badge and calm Slot 1 standby), suspending single-target spells while continuing to prompt critical overrides (`NO PET`, `Life Tap`, `Demonic Empowerment`, and Boss-only `Shadow Mastery < 10s`).
+- **Reactive AoE Mode:** Casting `Seed of Corruption`, `Hellfire`, or `Rain of Fire` enters AoE Mode (`AOE <HP%>` badge and calm Slot 1 standby), suspending single-target spells while continuing to prompt critical overrides (`NO PET`, `Life Tap`, `Demonic Empowerment`, and Boss-only `Shadow Mastery < 10s` across all specs when `Improved Shadow Bolt` is talented).
 - **High-Priority Living Pet Tracking:** Added a top-priority Slot 1 recovery prompt (`Fel Domination` → Felguard / Felhunter / Imp), an auto-hiding `NO PET` HUD banner below the Mana Bar (active out of combat and in combat, suppressed when mounted, dead, on a taxi, or in a vehicle), and a `Living Pet Status` tracker option.
 - **Demonology Demonic Empowerment:** Added off-GCD `Demonic Empowerment` priority prompts and conditional tracker visibility when talented with a living pet, plus a toggle checkbox in the Demonology config tab.
 - **Conditional Engineering Gloves Tracker:** `ENG_GLOVES` now checks for Engineering (`>= 400`) and `Hyperspeed Accelerators` on equipped gloves (slot 10), automatically hiding when not applicable.
