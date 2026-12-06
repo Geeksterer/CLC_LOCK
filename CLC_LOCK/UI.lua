@@ -5,6 +5,21 @@ ns.UI = UI
 local floor = math.floor
 local sin = math.sin
 local format = string.format
+local GetTime = GetTime
+local UnitExists = UnitExists
+local UnitIsDead = UnitIsDead
+local UnitCanAttack = UnitCanAttack
+local UnitHealth = UnitHealth
+local UnitHealthMax = UnitHealthMax
+local UnitPower = UnitPower
+local UnitPowerMax = UnitPowerMax
+local UnitCastingInfo = UnitCastingInfo
+local UnitChannelInfo = UnitChannelInfo
+local UnitName = UnitName
+local UnitClass = UnitClass
+local UnitIsPlayer = UnitIsPlayer
+local UnitIsUnit = UnitIsUnit
+local UnitGUID = UnitGUID
 
 -- Frame geometry (~35% wider than standard CLC frames: 366 x 108)
 -- Left Grid (3x2 = 110x72) | Center Priority (72 + 4 + 34 = 110x72) | Right Grid (3x2 = 110x72)
@@ -17,17 +32,28 @@ local TRACKER_SIZE = 34
 local PRIMARY_SIZE = 72
 local SECONDARY_SIZE = 34
 local BAR_HEIGHT = 18
+local CASTBAR_HEIGHT = 20
+local CASTBAR_WIDTH = 244
+local CASTTARGET_WIDTH = FRAME_WIDTH - CASTBAR_WIDTH - 4 -- 118px
 
 -- Flash presets: color (r,g,b) and pulse speed
 local FLASH_STYLES = {
     READY  = { r = 1.00, g = 0.88, b = 0.25, speed = 7.5 },  -- Cast-queue gold pulse
-    URGENT = { r = 1.00, g = 0.20, b = 0.15, speed = 13.0 }, -- Urgent red pulse (Haunt <=3s, Shadow Mastery <10s, Corruption danger)
+    URGENT = { r = 1.00, g = 0.20, b = 0.15, speed = 13.0 }, -- Urgent red pulse (Missing Pet / Defile on YOU / Haunt / SM)
     PROC   = { r = 1.00, g = 0.55, b = 0.10, speed = 10.0 }, -- Proc orange pulse (Molten Core / Decimation / Nightfall)
 }
 
 UI.priorityButtons = {}
 UI.trackerButtons = {}
 UI.flashTime = 0
+UI.targetCast = {
+    active = false,
+    isChannel = false,
+    startTime = 0,
+    endTime = 0,
+    notInterruptible = false,
+    lastTargetGUID = nil,
+}
 
 -- Format remaining timer cleanly for 34x34 icons
 local function FormatTime(sec)
@@ -39,6 +65,16 @@ local function FormatTime(sec)
     else
         return format("%.1f", sec)
     end
+end
+
+-- Format Time-To-Die cleanly (m:ss or Xs)
+local function FormatTTD(sec)
+    if not sec or sec < 0 then return "" end
+    local s = floor(sec + 0.5)
+    if s >= 60 then
+        return format("%d:%02d", floor(s / 60), s % 60)
+    end
+    return format("%ds", s)
 end
 
 -- Create a crisp 2px 4-edge glowing border + subtle inner highlight for 3.3.5a
@@ -190,7 +226,87 @@ function UI:Initialize()
 
     self.frame = f
 
-    -- Drag banner (only visible while unlocked)
+    -- TOP ROW (Auto-hiding): Target Cast Bar (Left 244px) + Cast Target Pill (Right 118px)
+    local castRow = CreateFrame("Frame", "CLC_LOCK_TargetCastRow", f)
+    castRow:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 0, 2)
+    castRow:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", 0, 2)
+    castRow:SetHeight(CASTBAR_HEIGHT)
+    castRow:Hide()
+    self.castRow = castRow
+
+    local castBarBg = CreateFrame("Frame", nil, castRow)
+    castBarBg:SetPoint("TOPLEFT", castRow, "TOPLEFT", 0, 0)
+    castBarBg:SetWidth(CASTBAR_WIDTH)
+    castBarBg:SetHeight(CASTBAR_HEIGHT)
+    castBarBg:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    castBarBg:SetBackdropColor(0.05, 0.04, 0.08, 0.95)
+    castBarBg:SetBackdropBorderColor(0.55, 0.45, 0.75, 0.95)
+    self.castBarBg = castBarBg
+
+    local castIcon = castBarBg:CreateTexture(nil, "ARTWORK")
+    castIcon:SetPoint("TOPLEFT", castBarBg, "TOPLEFT", 2, -2)
+    castIcon:SetWidth(CASTBAR_HEIGHT - 4)
+    castIcon:SetHeight(CASTBAR_HEIGHT - 4)
+    castIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    castIcon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+    self.castIcon = castIcon
+
+    local castBar = CreateFrame("StatusBar", "CLC_LOCK_TargetCastBar", castBarBg)
+    castBar:SetPoint("TOPLEFT", castIcon, "TOPRIGHT", 2, 0)
+    castBar:SetPoint("BOTTOMRIGHT", castBarBg, "BOTTOMRIGHT", -2, 2)
+    castBar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    castBar:SetStatusBarColor(0.95, 0.70, 0.12, 1)
+    castBar:SetMinMaxValues(0, 1)
+    castBar:SetValue(0)
+    self.castBar = castBar
+
+    local castTimeText = castBar:CreateFontString(nil, "OVERLAY")
+    castTimeText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+    castTimeText:SetPoint("RIGHT", castBar, "RIGHT", -4, 0)
+    castTimeText:SetTextColor(1, 1, 1, 1)
+    castTimeText:SetText("")
+    self.castTimeText = castTimeText
+
+    local castSpellText = castBar:CreateFontString(nil, "OVERLAY")
+    castSpellText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+    castSpellText:SetPoint("LEFT", castBar, "LEFT", 4, 0)
+    castSpellText:SetPoint("RIGHT", castTimeText, "LEFT", -4, 0)
+    castSpellText:SetJustifyH("LEFT")
+    castSpellText:SetTextColor(1, 1, 1, 1)
+    castSpellText:SetText("")
+    self.castSpellText = castSpellText
+
+    -- Target-of-Target Pill (sits flush to the right of the cast bar â€” catches Defile target swap!)
+    local castTargetBox = CreateFrame("Frame", "CLC_LOCK_TargetCastTarget", castRow)
+    castTargetBox:SetPoint("TOPRIGHT", castRow, "TOPRIGHT", 0, 0)
+    castTargetBox:SetWidth(CASTTARGET_WIDTH)
+    castTargetBox:SetHeight(CASTBAR_HEIGHT)
+    castTargetBox:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    castTargetBox:SetBackdropColor(0.06, 0.05, 0.10, 0.95)
+    castTargetBox:SetBackdropBorderColor(0.45, 0.35, 0.65, 0.9)
+
+    local castTargetText = castTargetBox:CreateFontString(nil, "OVERLAY")
+    castTargetText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+    castTargetText:SetPoint("LEFT", castTargetBox, "LEFT", 4, 0)
+    castTargetText:SetPoint("RIGHT", castTargetBox, "RIGHT", -4, 0)
+    castTargetText:SetJustifyH("CENTER")
+    castTargetText:SetText("")
+    castTargetBox.text = castTargetText
+    castTargetBox.glow = CreateGlowOverlay(castTargetBox)
+    castTargetBox.flashMode = nil
+    self.castTargetBox = castTargetBox
+
+    -- Drag banner (only visible while unlocked; dynamically shifts above castRow when active)
     local dragBar = CreateFrame("Frame", nil, f)
     dragBar:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 2, -1)
     dragBar:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -2, -1)
@@ -269,7 +385,7 @@ function UI:Initialize()
         self.trackerButtons[i] = btn
     end
 
-    -- 4. BOTTOM ROW: MANA BAR (Left ~240px) + EXECUTE / SPEC BADGE (Right ~104px)
+    -- 4. BOTTOM ROW: MANA BAR (Left 240px) + EXECUTE / SPEC BADGE (Right 104px)
     local bottomY = -(PAD + PRIMARY_SIZE + 6)
     local manaWidth = 240
     local execWidth = FRAME_WIDTH - (PAD * 2) - manaWidth - 6
@@ -286,6 +402,7 @@ function UI:Initialize()
     })
     manaBg:SetBackdropColor(0.03, 0.05, 0.12, 0.95)
     manaBg:SetBackdropBorderColor(0.30, 0.42, 0.70, 0.85)
+    self.manaBg = manaBg
 
     local manaBar = CreateFrame("StatusBar", "CLC_LOCK_ManaBar", manaBg)
     manaBar:SetPoint("TOPLEFT", manaBg, "TOPLEFT", 2, -2)
@@ -333,6 +450,51 @@ function UI:Initialize()
     execBox.flashMode = nil
     self.execBox = execBox
 
+    -- 5. SUB-ROW DOCKED BADGES (Auto-hiding below the main frame)
+    -- Bottom-Right: Time-To-Die (TTD) Badge docked directly under Execute box (only visible when certain)
+    local ttdBox = CreateFrame("Frame", "CLC_LOCK_TTDBox", f)
+    ttdBox:SetPoint("TOPRIGHT", execBox, "BOTTOMRIGHT", 0, -5)
+    ttdBox:SetWidth(execWidth)
+    ttdBox:SetHeight(BAR_HEIGHT)
+    ttdBox:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    ttdBox:SetBackdropColor(0.06, 0.08, 0.10, 0.95)
+    ttdBox:SetBackdropBorderColor(0.35, 0.65, 0.45, 0.9)
+    local ttdText = ttdBox:CreateFontString(nil, "OVERLAY")
+    ttdText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+    ttdText:SetPoint("CENTER", ttdBox, "CENTER", 0, 0)
+    ttdText:SetText("")
+    ttdBox.text = ttdText
+    ttdBox:Hide()
+    self.ttdBox = ttdBox
+
+    -- Bottom-Left: High-Priority Missing Pet Banner docked under Mana Bar (visible out-of-combat & in-combat)
+    local petAlert = CreateFrame("Frame", "CLC_LOCK_PetAlert", f)
+    petAlert:SetPoint("TOPLEFT", manaBg, "BOTTOMLEFT", 0, -5)
+    petAlert:SetWidth(manaWidth)
+    petAlert:SetHeight(BAR_HEIGHT)
+    petAlert:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    petAlert:SetBackdropColor(0.38, 0.04, 0.04, 0.95)
+    petAlert:SetBackdropBorderColor(1.0, 0.22, 0.18, 1.0)
+    local petAlertText = petAlert:CreateFontString(nil, "OVERLAY")
+    petAlertText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+    petAlertText:SetPoint("CENTER", petAlert, "CENTER", 0, 0)
+    petAlertText:SetText("|cffffffffNO PET â€” SUMMON PET|r")
+    petAlert.text = petAlertText
+    petAlert.glow = CreateGlowOverlay(petAlert)
+    petAlert.flashMode = nil
+    petAlert:Hide()
+    self.petAlert = petAlert
+
     -- Apply saved settings and clear icons to clean standby state
     self:ApplyScale()
     self:ResetPosition(true)
@@ -341,7 +503,22 @@ function UI:Initialize()
     self:ClearAllSlots()
     self:UpdateMana()
     self:UpdateExecute()
+    self:UpdateTTD()
+    self:UpdatePetAlert()
+    self:UpdateTargetCastBar()
     self:UpdateVisibility()
+end
+
+function UI:UpdateDragBarAnchor()
+    if not self.dragBar or not self.frame then return end
+    self.dragBar:ClearAllPoints()
+    if self.castRow and self.castRow:IsShown() then
+        self.dragBar:SetPoint("BOTTOMLEFT", self.castRow, "TOPLEFT", 2, 2)
+        self.dragBar:SetPoint("BOTTOMRIGHT", self.castRow, "TOPRIGHT", -2, 2)
+    else
+        self.dragBar:SetPoint("BOTTOMLEFT", self.frame, "TOPLEFT", 2, -1)
+        self.dragBar:SetPoint("BOTTOMRIGHT", self.frame, "TOPRIGHT", -2, -1)
+    end
 end
 
 function UI:ApplyScale()
@@ -363,6 +540,7 @@ function UI:SetLocked(locked)
     if locked then
         self.dragBar:Hide()
     else
+        self:UpdateDragBarAnchor()
         self.dragBar:Show()
     end
 end
@@ -413,6 +591,16 @@ function UI:UpdateExecute()
     local hpMax = UnitHealthMax("target") or 1
     if hpMax <= 0 then hpMax = 1 end
     local pct = (hp / hpMax) * 100
+
+    -- AoE Mode indicator keeps target HP% visible while signaling AoE suspension
+    if ns.state and ns.state.aoeMode then
+        self.execBox.text:SetText(format("|cff33e6ffAOE %d%%|r", floor(pct)))
+        self.execBox:SetBackdropColor(0.04, 0.20, 0.26, 0.95)
+        self.execBox:SetBackdropBorderColor(0.20, 0.85, 1.00, 1.0)
+        self.execBox.flashMode = nil
+        self.execBox.glow:Hide()
+        return
+    end
 
     if spec == "DEMONOLOGY" then
         local burnCut = ns.db.demoBurnCutoff or 20
@@ -467,6 +655,215 @@ function UI:UpdateExecute()
     end
 end
 
+-- Update docked Time-To-Die badge (strictly hidden whenever uncertain or disabled)
+function UI:UpdateTTD()
+    if not self.ttdBox or ns.testMode then return end
+
+    local st = ns.state
+    if ns.db.showTTD == false or not st or not st.hasHostileTarget or st.targetTTD == nil then
+        self.ttdBox:Hide()
+        return
+    end
+
+    local ttd = st.targetTTD
+    local codMin = (ns.BossDetect and ns.BossDetect.COD_MIN_TTD) or 65
+    local label = FormatTTD(ttd)
+
+    if ttd >= codMin then
+        self.ttdBox.text:SetText("|cff66ff88TTD " .. label .. "|r")
+        self.ttdBox:SetBackdropColor(0.05, 0.14, 0.08, 0.95)
+        self.ttdBox:SetBackdropBorderColor(0.30, 0.78, 0.45, 0.95)
+    elseif ttd >= 35 then
+        self.ttdBox.text:SetText("|cffffb833TTD " .. label .. "|r")
+        self.ttdBox:SetBackdropColor(0.22, 0.14, 0.04, 0.95)
+        self.ttdBox:SetBackdropBorderColor(0.95, 0.68, 0.18, 0.95)
+    else
+        self.ttdBox.text:SetText("|cffff4444TTD " .. label .. "|r")
+        self.ttdBox:SetBackdropColor(0.28, 0.05, 0.05, 0.95)
+        self.ttdBox:SetBackdropBorderColor(1.00, 0.25, 0.20, 0.95)
+    end
+
+    self.ttdBox:Show()
+end
+
+-- Update high-priority missing/dead pet banner (works out-of-combat & in-combat)
+function UI:UpdatePetAlert()
+    if not self.petAlert or ns.testMode then return end
+
+    local st = ns.state
+    if not st or not st.needsPet then
+        self.petAlert.flashMode = nil
+        self.petAlert.glow:Hide()
+        self.petAlert:Hide()
+        return
+    end
+
+    local spec = ns.spec or "DEMONOLOGY"
+    local petName = (spec == "DEMONOLOGY" and "FELGUARD")
+        or (spec == "AFFLICTION" and "FELHUNTER")
+        or "IMP"
+
+    self.petAlert.text:SetText("|cffffffffNO PET â€” SUMMON " .. petName .. "|r")
+    self.petAlert.flashMode = "URGENT"
+    self.petAlert:Show()
+end
+
+-- Update the Target-of-Target pill next to the cast bar (class-colored, flashes red ">> YOU <<" on self-target)
+function UI:UpdateTargetCastTarget(force)
+    if not self.castTargetBox or ns.testMode then return end
+    if not self.castRow or not self.castRow:IsShown() then return end
+
+    local ttGUID = UnitExists("targettarget") and UnitGUID("targettarget") or nil
+    if not force and ttGUID == self.targetCast.lastTargetGUID then
+        return
+    end
+    self.targetCast.lastTargetGUID = ttGUID
+
+    if not ttGUID then
+        self.castTargetBox.text:SetText("|cff777777â€”|r")
+        self.castTargetBox:SetBackdropColor(0.06, 0.05, 0.10, 0.95)
+        self.castTargetBox:SetBackdropBorderColor(0.45, 0.35, 0.65, 0.9)
+        self.castTargetBox.flashMode = nil
+        self.castTargetBox.glow:Hide()
+        return
+    end
+
+    if UnitIsUnit("targettarget", "player") then
+        self.castTargetBox.text:SetText("|cffffffffÂ» YOU Â«|r")
+        self.castTargetBox:SetBackdropColor(0.62, 0.05, 0.05, 0.98)
+        self.castTargetBox:SetBackdropBorderColor(1.0, 0.22, 0.18, 1.0)
+        self.castTargetBox.flashMode = "URGENT"
+        return
+    end
+
+    local name = UnitName("targettarget") or ""
+    local hex = "ffffff"
+    if UnitIsPlayer("targettarget") then
+        local _, cls = UnitClass("targettarget")
+        local c = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+        if c then
+            hex = format("%02x%02x%02x", floor(c.r * 255), floor(c.g * 255), floor(c.b * 255))
+        end
+    else
+        hex = "ffd27d"
+    end
+
+    self.castTargetBox.text:SetText("|cff" .. hex .. name .. "|r")
+    self.castTargetBox:SetBackdropColor(0.06, 0.05, 0.10, 0.95)
+    self.castTargetBox:SetBackdropBorderColor(0.45, 0.35, 0.65, 0.9)
+    self.castTargetBox.flashMode = nil
+    self.castTargetBox.glow:Hide()
+end
+
+-- Inspect target cast / channel state and update the top Target Cast Bar
+function UI:UpdateTargetCastBar()
+    if not self.castRow or ns.testMode then return end
+
+    if ns.db.showTargetCastBar == false or not UnitExists("target") then
+        self.targetCast.active = false
+        self.targetCast.lastTargetGUID = nil
+        self.castTargetBox.flashMode = nil
+        self.castTargetBox.glow:Hide()
+        self.castRow:Hide()
+        self:UpdateDragBarAnchor()
+        return
+    end
+
+    -- 3.3.5a UnitCastingInfo: name, rank, text, texture, startTime, endTime, isTradeSkill, castID, notInterruptible
+    local name, _, text, texture, startMS, endMS, _, _, notInterruptible = UnitCastingInfo("target")
+    local isChannel = false
+
+    if not name then
+        -- 3.3.5a UnitChannelInfo: name, rank, text, texture, startTime, endTime, isTradeSkill, notInterruptible
+        name, _, text, texture, startMS, endMS, _, notInterruptible = UnitChannelInfo("target")
+        isChannel = (name ~= nil)
+    end
+
+    if not name or not startMS or not endMS or endMS <= startMS then
+        self.targetCast.active = false
+        self.targetCast.lastTargetGUID = nil
+        self.castTargetBox.flashMode = nil
+        self.castTargetBox.glow:Hide()
+        self.castRow:Hide()
+        self:UpdateDragBarAnchor()
+        return
+    end
+
+    local startSec = startMS / 1000
+    local endSec = endMS / 1000
+    local now = GetTime()
+    local rem = endSec - now
+    if rem <= 0 then
+        self.targetCast.active = false
+        self.castRow:Hide()
+        self:UpdateDragBarAnchor()
+        return
+    end
+
+    self.targetCast.active = true
+    self.targetCast.isChannel = isChannel
+    self.targetCast.startTime = startSec
+    self.targetCast.endTime = endSec
+    self.targetCast.notInterruptible = notInterruptible and true or false
+
+    self.castIcon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+    self.castSpellText:SetText((text and text ~= "") and text or name)
+    self.castTimeText:SetText(format("%.1fs", rem))
+
+    if notInterruptible then
+        self.castBar:SetStatusBarColor(0.75, 0.22, 0.25, 1)
+        self.castBarBg:SetBackdropBorderColor(0.65, 0.65, 0.72, 0.95)
+    elseif isChannel then
+        self.castBar:SetStatusBarColor(0.18, 0.74, 0.90, 1)
+        self.castBarBg:SetBackdropBorderColor(0.35, 0.80, 0.95, 0.95)
+    else
+        self.castBar:SetStatusBarColor(0.95, 0.70, 0.12, 1)
+        self.castBarBg:SetBackdropBorderColor(1.00, 0.80, 0.25, 0.95)
+    end
+
+    local dur = endSec - startSec
+    local progress = isChannel and (rem / dur) or ((now - startSec) / dur)
+    if progress < 0 then progress = 0 end
+    if progress > 1 then progress = 1 end
+    self.castBar:SetValue(progress)
+
+    self.castRow:Show()
+    self:UpdateTargetCastTarget(true)
+    self:UpdateDragBarAnchor()
+end
+
+-- Per-frame smooth progress + Defile target-swap polling for Target Cast Bar
+function UI:TickTargetCastBar(elapsed)
+    if ns.testMode or not self.targetCast.active or not self.castRow then
+        return
+    end
+
+    if not UnitExists("target") then
+        self:UpdateTargetCastBar()
+        return
+    end
+
+    local now = GetTime()
+    local tc = self.targetCast
+    local rem = tc.endTime - now
+    if rem <= 0 then
+        self:UpdateTargetCastBar()
+        return
+    end
+
+    local dur = tc.endTime - tc.startTime
+    if dur > 0 then
+        local progress = tc.isChannel and (rem / dur) or ((now - tc.startTime) / dur)
+        if progress < 0 then progress = 0 end
+        if progress > 1 then progress = 1 end
+        self.castBar:SetValue(progress)
+    end
+    self.castTimeText:SetText(format("%.1fs", rem))
+
+    -- Lightweight GUID-cached poll catches LK Defile target snaps within 1 frame
+    self:UpdateTargetCastTarget(false)
+end
+
 function UI:UpdateVisibility()
     if not self.frame then return end
     if ns.testMode or not ns.db.locked then
@@ -488,7 +885,7 @@ function UI:UpdateVisibility()
     end
 end
 
--- Public API for Stage 3 Rotation Engines
+-- Public API for Rotation Engines
 function UI:SetPrioritySlot(slotIdx, iconTexture, flashMode, cdStart, cdDur, subTag)
     local btn = self.priorityButtons[slotIdx]
     if not btn then return end
@@ -520,7 +917,7 @@ function UI:SetPrioritySlot(slotIdx, iconTexture, flashMode, cdStart, cdDur, sub
     end
 end
 
--- Public API for Stage 2 Tracker Engine
+-- Public API for Tracker Engine
 function UI:SetTrackerSlot(slotIdx, iconTexture, remaining, stacks, isActive, flashMode, cdStart, cdDur)
     local btn = self.trackerButtons[slotIdx]
     if not btn then return end
@@ -571,11 +968,12 @@ function UI:ClearAllSlots()
     end
 end
 
--- Smooth pulse driver for all flashing buttons + Execute box
+-- Smooth pulse driver for all flashing buttons + Execute box + Pet alert + Defile target pill
 function UI:TickFlash(elapsed)
     self.flashTime = self.flashTime + elapsed
 
     local function updateGlow(frameObj)
+        if not frameObj or not frameObj.glow then return end
         local mode = frameObj.flashMode
         if mode and FLASH_STYLES[mode] then
             local style = FLASH_STYLES[mode]
@@ -593,9 +991,9 @@ function UI:TickFlash(elapsed)
     for i = 1, 12 do
         updateGlow(self.trackerButtons[i])
     end
-    if self.execBox then
-        updateGlow(self.execBox)
-    end
+    updateGlow(self.execBox)
+    updateGlow(self.petAlert)
+    updateGlow(self.castTargetBox)
 end
 
 function UI:OnSpecChanged()
@@ -603,14 +1001,20 @@ function UI:OnSpecChanged()
         self:SetTestMode(true)
     else
         self:UpdateExecute()
+        self:UpdatePetAlert()
     end
 end
 
--- Stage 1 Preview Mode (/clclock test) using real 3.3.5a Warlock spell icons
+-- Preview Mode (/clclock test) using real 3.3.5a Warlock spell icons + Cast Bar, TTD, and Pet Alert
 function UI:SetTestMode(enabled)
     if not enabled then
         self:ClearAllSlots()
+        self.targetCast.active = false
+        self.targetCast.lastTargetGUID = nil
         self:UpdateExecute()
+        self:UpdateTTD()
+        self:UpdatePetAlert()
+        self:UpdateTargetCastBar()
         self:UpdateVisibility()
         return
     end
@@ -619,7 +1023,7 @@ function UI:SetTestMode(enabled)
     local spec = ns.spec or "DEMONOLOGY"
 
     if spec == "DEMONOLOGY" then
-        self:SetPrioritySlot(1, ns:GetSpellIcon(6353), "READY", 0, 0, "SF")
+        self:SetPrioritySlot(1, ns:GetSpellIcon(6353), "PROC", 0, 0, "SF")
         self:SetPrioritySlot(2, ns:GetSpellIcon(172), nil, 0, 0, "COR")
         self:SetPrioritySlot(3, ns:GetSpellIcon(686), nil, 0, 0, "SB")
 
@@ -690,4 +1094,42 @@ function UI:SetTestMode(enabled)
         self.execBox:SetBackdropBorderColor(1.0, 0.40, 0.15, 1)
         self.execBox.flashMode = "PROC"
     end
+
+    -- Preview TTD badge
+    if ns.db.showTTD ~= false then
+        self.ttdBox.text:SetText("|cff66ff88TTD 2:14|r")
+        self.ttdBox:SetBackdropColor(0.05, 0.14, 0.08, 0.95)
+        self.ttdBox:SetBackdropBorderColor(0.30, 0.78, 0.45, 0.95)
+        self.ttdBox:Show()
+    else
+        self.ttdBox:Hide()
+    end
+
+    -- Preview Missing Pet banner
+    local petName = (spec == "DEMONOLOGY" and "FELGUARD")
+        or (spec == "AFFLICTION" and "FELHUNTER")
+        or "IMP"
+    self.petAlert.text:SetText("|cffffffffNO PET â€” SUMMON " .. petName .. "|r")
+    self.petAlert.flashMode = "URGENT"
+    self.petAlert:Show()
+
+    -- Preview Top Target Cast Bar + Defile target-of-target alert
+    if ns.db.showTargetCastBar ~= false then
+        self.castIcon:SetTexture(ns:GetSpellIcon(72762))
+        self.castSpellText:SetText("Defile")
+        self.castTimeText:SetText("1.4s")
+        self.castBar:SetStatusBarColor(0.75, 0.22, 0.25, 1)
+        self.castBarBg:SetBackdropBorderColor(0.65, 0.65, 0.72, 0.95)
+        self.castBar:SetValue(0.32)
+        self.castTargetBox.text:SetText("|cffffffffÂ» YOU Â«|r")
+        self.castTargetBox:SetBackdropColor(0.62, 0.05, 0.05, 0.98)
+        self.castTargetBox:SetBackdropBorderColor(1.0, 0.22, 0.18, 1.0)
+        self.castTargetBox.flashMode = "URGENT"
+        self.castRow:Show()
+    else
+        self.castTargetBox.flashMode = nil
+        self.castTargetBox.glow:Hide()
+        self.castRow:Hide()
+    end
+    self:UpdateDragBarAnchor()
 end
