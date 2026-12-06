@@ -11,7 +11,11 @@ local GetSpellInfo = GetSpellInfo
 local GetNumTalents = GetNumTalents
 local GetTalentInfo = GetTalentInfo
 local UnitGUID = UnitGUID
+local UnitCastingInfo = UnitCastingInfo
+local UnitChannelInfo = UnitChannelInfo
 local max = math.max
+
+local AOE_GRACE_SECONDS = 4.5
 
 local function SpellMeta(spellID, tag, isHardCast)
     local name, _, icon = GetSpellInfo(spellID)
@@ -42,17 +46,66 @@ local RS = {
     LIFE_TAP            = SpellMeta(1454,  "LT",   false), -- Glyph buff refresh
     LIFE_TAP_MANA       = SpellMeta(1454,  "MANA", false), -- Low mana recovery
     CONFLAGRATE         = SpellMeta(17962, "CNF",  false),
+
+    -- Off-GCD Cooldowns & Pet Recovery
+    DEMONIC_EMPOWERMENT = SpellMeta(47193, "DE",   false),
+    FEL_DOMINATION      = SpellMeta(18708, "FD",   false),
+    SUMMON_FELGUARD     = SpellMeta(30146, "PET",  true),
+    SUMMON_FELHUNTER    = SpellMeta(691,   "PET",  true),
+    SUMMON_IMP          = SpellMeta(688,   "PET",  true),
+
+    -- AoE Mode Triggers
+    SEED_OF_CORRUPTION  = SpellMeta(27243, "AOE",  true),
+    HELLFIRE            = SpellMeta(1949,  "AOE",  true),
+    RAIN_OF_FIRE        = SpellMeta(5740,  "AOE",  true),
 }
 Rotation.Spells = RS
 
+local AOE_TRIGGERS = {
+    [RS.SEED_OF_CORRUPTION.name] = RS.SEED_OF_CORRUPTION,
+    [RS.HELLFIRE.name]           = RS.HELLFIRE,
+    [RS.RAIN_OF_FIRE.name]       = RS.RAIN_OF_FIRE,
+}
+
+local SINGLE_TARGET_BREAKERS = {
+    [RS.SHADOW_BOLT.name]         = true,
+    [RS.SOUL_FIRE.name]           = true,
+    [RS.INCINERATE.name]          = true,
+    [RS.DRAIN_SOUL.name]          = true,
+    [RS.IMMOLATE.name]            = true,
+    [RS.UNSTABLE_AFFLICTION.name] = true,
+    [RS.HAUNT.name]               = true,
+    [RS.CHAOS_BOLT.name]          = true,
+    [RS.CORRUPTION.name]          = true,
+    [RS.CURSE_DOOM.name]          = true,
+    [RS.CURSE_AGONY.name]         = true,
+    [RS.CURSE_ELEMENTS.name]      = true,
+    [RS.CONFLAGRATE.name]         = true,
+}
+
 local ISB_TALENT_NAME = GetSpellInfo(17793) or "Improved Shadow Bolt"
 Rotation.hasISB = true
+Rotation.hasDemonicEmpowerment = false
+Rotation.hasFelDom = false
+Rotation.hasFelguard = false
+Rotation.hasFelhunter = false
 
 Rotation.inFlight = {}
 Rotation.inFlightTargetGUID = nil
 Rotation.doomCastTime = 0
+Rotation.aoeModeUntil = 0
+Rotation.aoeSpell = nil
+
+local function KnowsSpellMeta(meta)
+    return (meta and meta.name and meta.name ~= "" and GetSpellInfo(meta.name) ~= nil) and true or false
+end
 
 function Rotation:CheckTalents()
+    self.hasDemonicEmpowerment = KnowsSpellMeta(RS.DEMONIC_EMPOWERMENT)
+    self.hasFelDom = KnowsSpellMeta(RS.FEL_DOMINATION)
+    self.hasFelguard = KnowsSpellMeta(RS.SUMMON_FELGUARD)
+    self.hasFelhunter = KnowsSpellMeta(RS.SUMMON_FELHUNTER)
+
     local activeGroup = (GetActiveTalentGroup and GetActiveTalentGroup(false, false)) or 1
     local num = GetNumTalents(3) or 0
     if num == 0 then
@@ -67,6 +120,19 @@ function Rotation:CheckTalents()
         end
     end
     self.hasISB = true
+end
+
+function Rotation:GetSpecPetSpell(spec)
+    if spec == "DEMONOLOGY" then
+        if self.hasFelguard then return RS.SUMMON_FELGUARD end
+        if self.hasFelhunter then return RS.SUMMON_FELHUNTER end
+        return RS.SUMMON_IMP
+    elseif spec == "AFFLICTION" then
+        if self.hasFelhunter then return RS.SUMMON_FELHUNTER end
+        return RS.SUMMON_IMP
+    else
+        return RS.SUMMON_IMP
+    end
 end
 
 function Rotation:GetCastTime(spell)
@@ -110,9 +176,121 @@ function Rotation:GetPreferredCurseSpell(spec)
     end
 end
 
--- Curse of Doom eligibility: Bosses only (never adds/trash), strictly >35% HP, and off CD
+-- Curse of Doom eligibility: Bosses only (never adds/trash), off CD, and TTD >= 65s (if known)
 function Rotation:CanCastCurseOfDoom(sim)
-    return sim.isBoss and (sim.targetHP > 35) and (sim.doomCD <= 0.1)
+    if not sim.isBoss or sim.doomCD > 0.1 then
+        return false
+    end
+    local minTTD = (ns.BossDetect and ns.BossDetect.COD_MIN_TTD) or 65
+    if sim.targetTTD ~= nil then
+        local projectedTTD = sim.targetTTD - (sim.timeOffset or 0)
+        if projectedTTD < minTTD then
+            return false
+        end
+    end
+    return true
+end
+
+-- Unified curse resolver across all specs:
+-- 1. If the player already has ANY curse active on the target, suggest no curse.
+-- 2. If preferred is ELEMENTS: cast CoE if no CoE is up (ignores Ebon Plague / Earth & Moon);
+--    if another Warlock already has CoE up, fall back to CoD (Demo/Destro) or Agony (Affli).
+-- 3. If CoD is ineligible (not a boss, on CD / missed, or TTD < 65s), suggest no curse.
+function Rotation:ResolveCurseAction(sim, spec, isDemoBurn)
+    if sim.myCurseRem > 0.1 then
+        return nil
+    end
+
+    local curseSpell, cursePref = self:GetPreferredCurseSpell(spec)
+
+    if cursePref == "ELEMENTS" then
+        if sim.elementsRem <= 0.1 then
+            return RS.CURSE_ELEMENTS
+        end
+        -- Another Warlock already has CoE up: fall back to a DPS curse (unless Demo burn)
+        if isDemoBurn then
+            return nil
+        end
+        if spec == "AFFLICTION" then
+            return RS.CURSE_AGONY
+        end
+        if self:CanCastCurseOfDoom(sim) then
+            return RS.CURSE_DOOM
+        end
+        return nil
+    end
+
+    if isDemoBurn then
+        return nil
+    end
+
+    if cursePref == "DOOM" then
+        if self:CanCastCurseOfDoom(sim) then
+            return RS.CURSE_DOOM
+        end
+        return nil
+    end
+
+    return curseSpell
+end
+
+-- Check whether AoE Mode is currently active (Seed of Corruption / Hellfire / Rain of Fire)
+function Rotation:IsAoEModeActive(now)
+    now = now or GetTime()
+    local st = ns.state
+    if st.castingSpell and AOE_TRIGGERS[st.castingSpell] then
+        self.aoeSpell = AOE_TRIGGERS[st.castingSpell]
+        self.aoeModeUntil = now + AOE_GRACE_SECONDS
+        st.aoeMode = true
+        st.aoeSpell = self.aoeSpell
+        return true
+    end
+    if self.aoeModeUntil and self.aoeModeUntil > now and self.aoeSpell then
+        st.aoeMode = true
+        st.aoeSpell = self.aoeSpell
+        return true
+    end
+    self.aoeModeUntil = 0
+    self.aoeSpell = nil
+    st.aoeMode = false
+    st.aoeSpell = nil
+    return false
+end
+
+-- Evaluate critical overrides while AoE Mode is active
+function Rotation:PickAoENext(sim, spec)
+    local smCut = ns.db.shadowMasteryThreshold or 10
+    local ltCut = ns.db.lifeTapRefresh or 5
+    local manaCut = ns.db.manaThreshold or 25
+
+    -- 1. Emergency Mana
+    if sim.manaPct <= 10 then
+        return RS.LIFE_TAP_MANA, "URGENT", "aoe_mana<=10%"
+    end
+
+    -- 2. Demonic Empowerment (Demo, off-GCD, when spec'd & enabled)
+    if spec == "DEMONOLOGY" and sim.canDemonicEmp and sim.demonicEmpCD <= 0.1 then
+        return RS.DEMONIC_EMPOWERMENT, "READY", "aoe_demonic_emp"
+    end
+
+    -- 3. Boss Shadow Mastery ONLY (never adds/trash during AoE)
+    if sim.isBoss and self.hasISB and sim.shadowMasteryRem < smCut then
+        local flash = (sim.shadowMasteryRem <= 4.0) and "URGENT" or "READY"
+        return RS.SHADOW_BOLT, flash, "aoe_boss_sm"
+    end
+
+    -- 4. Low Mana Recovery
+    if sim.manaPct <= manaCut then
+        return RS.LIFE_TAP_MANA, "READY", "aoe_mana<=" .. manaCut .. "%"
+    end
+
+    -- 5. Life Tap Glyph Buff Refresh
+    if sim.lifeTapRem <= ltCut or (sim.inCombat and sim.lifeTapRem <= 0.1) then
+        return RS.LIFE_TAP, "READY", "aoe_lt_buff"
+    end
+
+    -- Calm AoE standby (no flash)
+    return self.aoeSpell or RS.SEED_OF_CORRUPTION, "NONE", "aoe_standby"
 end
 
 function Rotation:AdvanceSim(sim, dt)
@@ -142,6 +320,8 @@ function Rotation:AdvanceSim(sim, dt)
     sim.backdraftRem     = dec(sim.backdraftRem)
     sim.conflagCD        = dec(sim.conflagCD)
     sim.chaosBoltCD      = dec(sim.chaosBoltCD)
+    sim.demonicEmpCD     = dec(sim.demonicEmpCD)
+    sim.felDomCD         = dec(sim.felDomCD)
 
     if sim.moltenCoreRem <= 0 then sim.moltenCoreStacks = 0 end
     if sim.backdraftRem <= 0 then sim.backdraftStacks = 0 end
@@ -150,6 +330,20 @@ end
 
 function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
     if not spell then return end
+
+    -- Off-GCD abilities: update state without advancing GCD or disturbing lastWasHardCast
+    if spell == RS.DEMONIC_EMPOWERMENT then
+        sim.demonicEmpCD = 60
+        local cost = self:GetManaCost(spell)
+        if sim.manaMax > 0 and cost > 0 then
+            sim.manaPct = max(0, sim.manaPct - (cost / sim.manaMax) * 100)
+        end
+        return
+    elseif spell == RS.FEL_DOMINATION then
+        sim.felDomCD = 180
+        sim.hasFelDomBuff = true
+        return
+    end
 
     local hadDecimation = (sim.decimationRem > 0.1)
     local castTime = 0
@@ -163,6 +357,11 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
             castTime = 0
         elseif spell == RS.DRAIN_SOUL then
             castTime = 2.5
+        elseif spell == RS.SUMMON_FELGUARD or spell == RS.SUMMON_FELHUNTER or spell == RS.SUMMON_IMP then
+            castTime = self:GetCastTime(spell)
+            if sim.hasFelDomBuff and not ns.state.playerBuffs[ns.Spells.FEL_DOMINATION.name] then
+                castTime = max(0.5, castTime - 5.5)
+            end
         else
             castTime = self:GetCastTime(spell)
             if spell == RS.SOUL_FIRE and sim.decimationRem > 0 and not ns.Trackers:GetDecimationBuff() then
@@ -193,7 +392,13 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
         sim.lastWasHardCast = spell.isHardCast
     end
 
-    if spell == RS.SHADOW_BOLT then
+    if spell == RS.SUMMON_FELGUARD or spell == RS.SUMMON_FELHUNTER or spell == RS.SUMMON_IMP then
+        sim.needsPet = false
+        sim.hasLivingPet = true
+        sim.hasFelDomBuff = false
+        sim.canDemonicEmp = (spec == "DEMONOLOGY") and self.hasDemonicEmpowerment and (ns.db.trackDemonicEmpowerment ~= false) and sim.inCombat and sim.hasLivingPet
+
+    elseif spell == RS.SHADOW_BOLT then
         if self.hasISB then
             sim.shadowMasteryRem = 30
         end
@@ -263,6 +468,8 @@ function Rotation:ApplySpellOutcome(sim, spell, spec, isFromCurrentCast)
 
     elseif spell == RS.CURSE_ELEMENTS then
         sim.elementsRem = 300
+        sim.myCurseRem = 300
+        sim.realMyCurseRem = 300
 
     elseif spell == RS.DRAIN_SOUL then
         if spec == "AFFLICTION" and sim.corruptionRem > 0 then
@@ -298,8 +505,6 @@ function Rotation:BuildSimState(spec)
     end
 
     -- Unified Shadow Mastery / +5% Spell Crit check from ANY Warlock (or Mage if enabled)
-    -- If present on the boss without an exposed client timer (hasTimer == false), treat as covered (30s)
-    -- so Shadow Bolt is only ever used as normal filler, never impatiently.
     local critEntry = ns.Trackers:GetSpellCritDebuff()
     local smRem = 0
     if critEntry then
@@ -310,42 +515,61 @@ function Rotation:BuildSimState(spec)
         end
     end
 
-    local myCurse = st.myDebuffs[S.CURSE_DOOM.name] or st.myDebuffs[S.CURSE_AGONY.name]
-    local myCurseRemVal = myCurse and myCurse.remaining or 0
-    local elemEntry = st.anyDebuffs[S.CURSE_ELEMENTS.name]
-        or st.anyDebuffs[S.EARTH_AND_MOON.name]
-        or st.anyDebuffs[S.EBON_PLAGUE.name]
+    -- Any Warlock curse cast by the player on the target (Doom/Agony/Elements/Tongues/Weakness/Exhaustion)
+    local myCurse = ns.Trackers:GetMyCurseDebuff()
+    local myCurseRemVal = 0
+    if myCurse then
+        myCurseRemVal = myCurse.hasTimer and (myCurse.remaining or 0) or 60
+    end
+
+    -- Strictly Curse of the Elements (never Ebon Plague / Earth and Moon)
+    local elemEntry = st.myDebuffs[S.CURSE_ELEMENTS.name] or st.anyDebuffs[S.CURSE_ELEMENTS.name]
     local elemRemVal = 0
     if elemEntry then
         elemRemVal = elemEntry.hasTimer and (elemEntry.remaining or 0) or 300
     end
 
-    -- Unified Life Tap Glyph buff lookup (63321 first, then name)
     local ltBuff = ns.Trackers:GetLifeTapBuff()
     local decBuff = ns.Trackers:GetDecimationBuff()
     local mcBuff = myBuff(S.MOLTEN_CORE)
     local stBuff = myBuff(S.SHADOW_TRANCE)
     local bdBuff = myBuff(S.BACKDRAFT)
+    local fdBuff = myBuff(S.FEL_DOMINATION)
     local seDebuff = st.myDebuffs[S.SHADOW_EMBRACE.name]
 
     local hauntCD, _, hauntDur = ns.Trackers:GetSpellCD(S.HAUNT.name)
     local conflagCD, _, conflagDur = ns.Trackers:GetSpellCD(S.CONFLAGRATE.name)
     local chaosBoltCD, _, chaosBoltDur = ns.Trackers:GetSpellCD(S.CHAOS_BOLT.name)
     local doomCD, _, doomDur = ns.Trackers:GetSpellCD(S.CURSE_DOOM.name)
+    local deCD, _, deDur = ns.Trackers:GetSpellCD(S.DEMONIC_EMPOWERMENT.name)
+    local fdCD, _, fdDur = ns.Trackers:GetSpellCD(S.FEL_DOMINATION.name)
 
     local actualDoomCD = (doomDur and doomDur > 1.6) and doomCD or 0
     if self.doomCastTime and self.doomCastTime > now and actualDoomCD < 1.0 then
         actualDoomCD = 60
     end
 
+    local trackDE = (spec == "DEMONOLOGY")
+        and self.hasDemonicEmpowerment
+        and (ns.db.trackDemonicEmpowerment ~= false)
+        and st.inCombat
+        and st.hasLivingPet
+
     local sim = {
         timeOffset = 0,
         gcd = self:GetGCD(),
         inCombat = st.inCombat,
         targetHP = st.targetHP,
+        targetTTD = st.targetTTD,
         isBoss = st.isBoss,
         isEncounterAdd = st.isEncounterAdd,
         needsShadowMastery = st.needsShadowMastery and self.hasISB,
+        hasLivingPet = st.hasLivingPet,
+        needsPet = st.needsPet,
+        hasFelDomBuff = (fdBuff ~= nil),
+        felDomCD = (fdDur and fdDur > 1.6) and fdCD or 0,
+        canDemonicEmp = trackDE,
+        demonicEmpCD = (deDur and deDur > 1.6) and deCD or 0,
         manaPct = st.manaPct,
         manaMax = st.manaMax,
         isChanneling = st.isChanneling,
@@ -425,6 +649,9 @@ end
 
 function Rotation:ResolvePrimaryFlash(suggestedFlash, spell)
     local st = ns.state
+    if suggestedFlash == "NONE" then
+        return nil
+    end
     if not st.inCombat and not st.hasHostileTarget then
         return nil
     end
@@ -457,7 +684,12 @@ function Rotation:Update()
     end
 
     local st = ns.state
-    if not st.hasHostileTarget then
+    local spec = ns.spec or "DEMONOLOGY"
+    local aoeActive = self:IsAoEModeActive(st.now)
+
+    -- Out of combat with no hostile target: keep priority queue clean
+    -- (In combat without a hostile target, still surface urgent missing-pet summon!)
+    if not st.hasHostileTarget and not (st.inCombat and st.needsPet) then
         for i = 1, 3 do
             ns.UI:SetPrioritySlot(i, nil)
             self.lastQueue[i] = nil
@@ -465,42 +697,88 @@ function Rotation:Update()
         return
     end
 
-    local spec = ns.spec or "DEMONOLOGY"
     local engine = self.engines[spec]
     if not engine or not engine.PickNext then
         return
     end
 
     local sim = self:BuildSimState(spec)
-    local _, cursePref = self:GetPreferredCurseSpell(spec)
+    local aoeStandbyShown = false
 
     for slot = 1, 3 do
-        -- Enforce Curse of Doom rules on every lookahead step:
-        -- Never on adds/trash, only on bosses strictly >35% HP, and never while on CD
-        if cursePref == "DOOM" then
-            if self:CanCastCurseOfDoom(sim) then
-                sim.myCurseRem = sim.realMyCurseRem
-            else
-                sim.myCurseRem = 999
-            end
-        end
-
-        local spell, flashHint, reason = engine:PickNext(sim, slot)
-        if spell then
-            local _, cdStart, cdDur = ns.Trackers:GetSpellCD(spell.name)
-            local flashMode = nil
-            if slot == 1 then
-                flashMode = self:ResolvePrimaryFlash(flashHint, spell)
-            elseif slot == 2 and (flashHint == "URGENT" or flashHint == "PROC") then
-                flashMode = flashHint
-            end
-            ns.UI:SetPrioritySlot(slot, spell.icon, flashMode, cdStart, cdDur, spell.tag)
-            self.lastQueue[slot] = { tag = spell.tag, name = spell.name, reason = reason or "rotation" }
-            self:ApplySpellOutcome(sim, spell, spec, false)
-        else
+        if aoeStandbyShown then
             ns.UI:SetPrioritySlot(slot, nil)
             self.lastQueue[slot] = nil
+        else
+            local spell, flashHint, reason
+
+            -- Top-priority override: Living Pet Check (overrides both AoE and single-target)
+            if sim.needsPet then
+                if sim.inCombat and self.hasFelDom and sim.felDomCD <= 0.1 and not sim.hasFelDomBuff then
+                    spell, flashHint, reason = RS.FEL_DOMINATION, "URGENT", "missing_pet_fd"
+                else
+                    spell, flashHint, reason = self:GetSpecPetSpell(spec), "URGENT", "missing_pet"
+                end
+            elseif not st.hasHostileTarget then
+                spell = nil
+            elseif aoeActive then
+                spell, flashHint, reason = self:PickAoENext(sim, spec)
+                if reason == "aoe_standby" then
+                    aoeStandbyShown = true
+                end
+            else
+                spell, flashHint, reason = engine:PickNext(sim, slot)
+            end
+
+            if spell then
+                local _, cdStart, cdDur = ns.Trackers:GetSpellCD(spell.name)
+                local flashMode = nil
+                if slot == 1 then
+                    flashMode = self:ResolvePrimaryFlash(flashHint, spell)
+                elseif slot == 2 and (flashHint == "URGENT" or flashHint == "PROC") then
+                    flashMode = flashHint
+                end
+                ns.UI:SetPrioritySlot(slot, spell.icon, flashMode, cdStart, cdDur, spell.tag)
+                self.lastQueue[slot] = { tag = spell.tag, name = spell.name, reason = reason or "rotation" }
+                if not aoeStandbyShown then
+                    self:ApplySpellOutcome(sim, spell, spec, false)
+                end
+            else
+                ns.UI:SetPrioritySlot(slot, nil)
+                self.lastQueue[slot] = nil
+            end
         end
+    end
+end
+
+function Rotation:HandlePlayerCastSignal(spellName)
+    if not spellName or spellName == "" then return end
+    local now = GetTime()
+
+    local aoeMeta = AOE_TRIGGERS[spellName]
+    if aoeMeta then
+        self.aoeSpell = aoeMeta
+        self.aoeModeUntil = now + AOE_GRACE_SECONDS
+        return
+    end
+
+    if self.aoeModeUntil and self.aoeModeUntil > now and SINGLE_TARGET_BREAKERS[spellName] then
+        -- Keep AoE Mode active when weaving Shadow Bolt to refresh Shadow Mastery on a boss
+        if spellName == RS.SHADOW_BOLT.name and ns.state.isBoss and self.hasISB then
+            local smCut = (ns.db and ns.db.shadowMasteryThreshold) or 10
+            local critEntry = ns.Trackers and ns.Trackers:GetSpellCritDebuff()
+            local smRem = 0
+            if critEntry then
+                smRem = critEntry.hasTimer and (critEntry.remaining or 0) or 30
+            end
+            if smRem < smCut then
+                self.aoeModeUntil = now + AOE_GRACE_SECONDS
+                return
+            end
+        end
+        -- Any other single-target spell breaks out of AoE Mode immediately
+        self.aoeModeUntil = 0
+        self.aoeSpell = nil
     end
 end
 
@@ -508,16 +786,29 @@ local rFrame = CreateFrame("Frame", "CLC_LOCK_RotationEvents")
 rFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 rFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
 rFrame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+rFrame:RegisterEvent("SPELLS_CHANGED")
 rFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+rFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 rFrame:RegisterEvent("UNIT_AURA")
 rFrame:RegisterEvent("UNIT_SPELLCAST_START")
 rFrame:RegisterEvent("UNIT_SPELLCAST_STOP")
 rFrame:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
 rFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+rFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+rFrame:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 
 rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
-    if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_TALENT_UPDATE" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
+    if event == "PLAYER_ENTERING_WORLD"
+        or event == "PLAYER_TALENT_UPDATE"
+        or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "SPELLS_CHANGED" then
         Rotation:CheckTalents()
+
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        Rotation.aoeModeUntil = 0
+        Rotation.aoeSpell = nil
+        ns.state.aoeMode = false
+        ns.state.aoeSpell = nil
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         Rotation.inFlight.SHADOW_BOLT = nil
@@ -537,8 +828,23 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
             return
         end
 
-        if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if event == "UNIT_SPELLCAST_START" then
+            local activeName = (spellName and spellName ~= "") and spellName or UnitCastingInfo("player")
+            Rotation:HandlePlayerCastSignal(activeName)
+
+        elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+            local activeName = (spellName and spellName ~= "") and spellName or UnitChannelInfo("player")
+            Rotation:HandlePlayerCastSignal(activeName)
+
+        elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+            -- Refresh grace window as Hellfire / Rain of Fire channel finishes
+            if Rotation.aoeSpell and Rotation.aoeModeUntil > 0 then
+                Rotation.aoeModeUntil = GetTime() + AOE_GRACE_SECONDS
+            end
+
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
             local now = GetTime()
+            Rotation:HandlePlayerCastSignal(spellName)
             Rotation.inFlightTargetGUID = UnitGUID("target")
             if spellName == RS.SHADOW_BOLT.name then
                 Rotation.inFlight.SHADOW_BOLT = now + 1.3
