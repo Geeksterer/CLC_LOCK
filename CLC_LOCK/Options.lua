@@ -41,6 +41,7 @@ local TRACKER_CATEGORIES = {
             { key = "SHADOW_TRANCE", label = "Shadow Trance (Nightfall)" },
             { key = "BACKDRAFT",     label = "Backdraft Proc" },
             { key = "FEL_ARMOR",     label = "Fel Armor" },
+            { key = "PET",           label = "Living Pet Status" },
         },
     },
     {
@@ -105,8 +106,15 @@ local function ApplyLiveRefresh()
     if ns.UI then
         ns.UI:UpdateManaTick()
         ns.UI:UpdateMana()
-        ns.UI:UpdateExecute()
-        ns.UI:UpdateVisibility()
+        if ns.testMode then
+            ns.UI:SetTestMode(true)
+        else
+            ns.UI:UpdateExecute()
+            ns.UI:UpdateTTD()
+            ns.UI:UpdatePetAlert()
+            ns.UI:UpdateTargetCastBar()
+            ns.UI:UpdateVisibility()
+        end
     end
     if not ns.testMode then
         if ns.Trackers and ns.Trackers.Update then
@@ -488,6 +496,22 @@ function Options:BuildGeneralTab(pane)
         function(v) ns.db.respectMageCrit = v end
     )
 
+    controls[#controls + 1] = CreateCheckbox(
+        pane, "CLC_LOCK_Opt_TargetCastBar", "Show Target Cast Bar & Cast Target",
+        "Display an auto-hiding cast bar above the HUD with the boss's current target beside it (flashes red if targeting you).",
+        12, -296,
+        function() return ns.db.showTargetCastBar ~= false end,
+        function(v) ns.db.showTargetCastBar = v end
+    )
+
+    controls[#controls + 1] = CreateCheckbox(
+        pane, "CLC_LOCK_Opt_ShowTTD", "Show Time-To-Die (TTD) Badge",
+        "Display a Heroism/Bloodlust-adjusted Time-To-Die readout beneath the Execute badge once the estimate is certain.",
+        12, -326,
+        function() return ns.db.showTTD ~= false end,
+        function(v) ns.db.showTTD = v end
+    )
+
     -- Right Column: Core Rotation Thresholds
     CreateSectionHeader(pane, "Core Rotation Thresholds", 296, -12)
 
@@ -532,10 +556,10 @@ function Options:BuildGeneralTab(pane)
     noteText:SetJustifyH("LEFT")
     noteText:SetJustifyV("TOP")
     noteText:SetText(
-        "|cffb49be8Auto-Spec Switching:|r\n" ..
-        "Trackers and priority rules swap automatically on Dual Spec changes.\n\n" ..
-        "|cffb49be8Shadow Mastery:|r\n" ..
-        "Active on Raid Bosses, Encounter Adds, and Heroic Training Dummies. Ignored on trash."
+        "|cffb49be8Auto-Spec & AoE Mode:|r\n" ..
+        "Specs swap on Dual Spec. Seed, Hellfire, or Rain of Fire enters AoE Mode (Life Tap + Boss SM only).\n\n" ..
+        "|cffb49be8Curse of Doom & TTD:|r\n" ..
+        "Suggested on bosses with >= 65s TTD (Lust-adjusted). Manual curses are never overwritten."
     )
 
     pane.controls = controls
@@ -559,9 +583,16 @@ function Options:BuildSpecTab(pane, specKey, specTitle)
     if specKey == "DEMONOLOGY" then
         controls[#controls + 1] = CreateSlider(
             pane, "CLC_LOCK_Opt_DemoBurn", "Under-HP% Burn Cutoff (Skip DoTs)",
-            0, 35, 1, 235, 296, -42, "%",
+            0, 35, 1, 235, 296, -40, "%",
             function() return ns.db.demoBurnCutoff or 20 end,
             function(v) ns.db.demoBurnCutoff = v end
+        )
+        controls[#controls + 1] = CreateCheckbox(
+            pane, "CLC_LOCK_Opt_DemoEmp", "Track & Suggest Demonic Empowerment",
+            "Suggest Demonic Empowerment off-GCD in combat and show its tracker slot whenever talented with a living pet.",
+            292, -68,
+            function() return ns.db.trackDemonicEmpowerment ~= false end,
+            function(v) ns.db.trackDemonicEmpowerment = v end
         )
     elseif specKey == "AFFLICTION" then
         controls[#controls + 1] = CreateSlider(
@@ -588,22 +619,22 @@ function Options:BuildSpecTab(pane, specKey, specTitle)
     local sep = pane:CreateTexture(nil, "ARTWORK")
     sep:SetTexture(0.50, 0.40, 0.70, 0.40)
     sep:SetHeight(1)
-    sep:SetPoint("TOPLEFT", pane, "TOPLEFT", 12, -84)
-    sep:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -12, -84)
+    sep:SetPoint("TOPLEFT", pane, "TOPLEFT", 12, -98)
+    sep:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -12, -98)
 
     -- 12 Configurable Tracker Slots (Left 1-6 | Right 7-12)
-    CreateSectionHeader(pane, "Left Grid â€” Slots 1â€“6 (Target Debuffs)", 14, -94)
-    CreateSectionHeader(pane, "Right Grid â€” Slots 7â€“12 (Buffs & CDs)", 286, -94)
+    CreateSectionHeader(pane, "Left Grid â€” Slots 1â€“6 (Target Debuffs)", 14, -106)
+    CreateSectionHeader(pane, "Right Grid â€” Slots 7â€“12 (Buffs & CDs)", 286, -106)
 
     for i = 1, 6 do
-        local rowY = -114 - ((i - 1) * 36)
+        local rowY = -126 - ((i - 1) * 34)
         controls[#controls + 1] = CreateTrackerDropdown(
             pane, "CLC_LOCK_Opt_" .. specKey .. "_Slot" .. i, i, specKey, 14, rowY
         )
     end
 
     for i = 7, 12 do
-        local rowY = -114 - ((i - 7) * 36)
+        local rowY = -126 - ((i - 7) * 34)
         controls[#controls + 1] = CreateTrackerDropdown(
             pane, "CLC_LOCK_Opt_" .. specKey .. "_Slot" .. i, i, specKey, 286, rowY
         )
