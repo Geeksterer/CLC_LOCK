@@ -12,8 +12,7 @@ function Destro:PickNext(sim)
     local ltCut = ns.db.lifeTapRefresh or 5
     local manaCut = ns.db.manaThreshold or 25
 
-    local curseSpell, cursePref = Rot:GetPreferredCurseSpell("DESTRUCTION")
-    local curseRem = (cursePref == "ELEMENTS") and sim.elementsRem or sim.myCurseRem
+    local nextCurse = Rot:ResolveCurseAction(sim, "DESTRUCTION", false)
 
     if sim.manaPct <= 10 then
         return RS.LIFE_TAP_MANA, "URGENT", "mana<=10%"
@@ -34,8 +33,8 @@ function Destro:PickNext(sim)
         if sim.manaPct <= manaCut then
             return RS.LIFE_TAP_MANA, "READY", "weave_mana<=" .. manaCut .. "%"
         end
-        if curseRem <= 0.1 then
-            return curseSpell, "READY", "weave_curse"
+        if nextCurse then
+            return nextCurse, "READY", "weave_curse"
         end
     end
 
@@ -52,8 +51,8 @@ function Destro:PickNext(sim)
         return RS.CHAOS_BOLT, "READY", "chaos_bolt"
     end
 
-    if curseRem <= 0.1 then
-        return curseSpell, "READY", "curse"
+    if nextCurse then
+        return nextCurse, "READY", "curse"
     end
 
     if sim.manaPct <= manaCut then
