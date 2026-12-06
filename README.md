@@ -121,7 +121,7 @@ Choose either method below to download **CLC Warlock**:
 1. Click the green **`<> Code`** button near the top-right of this GitHub repository page.
 2. Click **Download ZIP**.
 3. Extract the downloaded `.zip` archive.
-4. Rename the extracted folder from `CLC_LOCK-main` (or `CLC_LOCK-master`) to **`CLC_LOCK`**.
+4. You want the folder inside `CLC_LOCK-main` titled `CLC_LOCK`.
 5. Move the `CLC_LOCK` folder into your WoW 3.3.5a AddOns directory:
    ```text
    <WoW 3.3.5a Folder>\Interface\AddOns\CLC_LOCK\
