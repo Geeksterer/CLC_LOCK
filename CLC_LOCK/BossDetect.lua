@@ -6,9 +6,48 @@ ns.BossDetect = BossDetect
 
 local tonumber = tonumber
 local bit_band = bit.band
+local GetTime = GetTime
+local UnitExists = UnitExists
+local UnitIsDead = UnitIsDead
+local UnitCanAttack = UnitCanAttack
+local UnitIsPlayer = UnitIsPlayer
+local UnitGUID = UnitGUID
+local UnitName = UnitName
+local UnitLevel = UnitLevel
+local UnitClassification = UnitClassification
+local UnitHealth = UnitHealth
+local UnitHealthMax = UnitHealthMax
+local InCombatLockdown = InCombatLockdown
+local tremove = table.remove
 
 BossDetect.inBossEncounter = false
 BossDetect.currentBossName = nil
+
+-- Time-To-Die (TTD) configuration & per-GUID sample store
+local TTD_SAMPLE_INTERVAL   = 0.5
+local TTD_WINDOW_REAL       = 24.0
+local TTD_LUST_MULT         = 1.25  -- Effective raid DPS multiplier during Heroism / Bloodlust
+local TTD_BOSS_MIN_SPAN     = 7.0   -- Minimum real seconds of combat data for boss certainty
+local TTD_BOSS_MIN_DROP_PCT = 2.0   -- Minimum % HP lost across window for boss certainty
+local TTD_ADD_MIN_SPAN      = 3.0   -- Minimum real seconds of combat data for adds / trash
+local TTD_ADD_MIN_DROP_PCT  = 5.0   -- Minimum % HP lost across window for adds / trash
+local TTD_STALL_TIMEOUT     = 4.5   -- Seconds without HP drop -> treat as stalled/intermission (uncertain)
+local TTD_MAX_SECONDS       = 1200  -- Cap at 20 minutes; anything above is treated as uncertain
+local LICH_KING_NPC_ID      = 36597 -- Fight ends at 10% HP rather than 0%
+
+BossDetect.COD_MIN_TTD = 65
+BossDetect.ttdData = {}
+
+-- Training dummies never die; always treat their TTD as unknown (nil)
+BossDetect.DUMMY_IDS = {
+    [31144] = true, -- Training Dummy (Level 80)
+    [31146] = true, -- Heroic Training Dummy
+    [32541] = true, -- Initiate's Training Dummy
+    [32543] = true, -- Veteran's Training Dummy
+    [32546] = true, -- Ebon Knight's Training Dummy
+    [32666] = true, -- Training Dummy (Level 60)
+    [32667] = true, -- Training Dummy (Level 70)
+}
 
 -- WotLK 3.3.5a Raid Boss NPC IDs (ICC, RS, ToC, Ulduar, Naxx, OS, EoE, Onyxia, VoA)
 -- Plus Heroic Training Dummy (31146) for town testing
@@ -190,6 +229,236 @@ function BossDetect:IsEncounterAddUnit(unit)
     return false
 end
 
+-- Reset all TTD history (called on combat end)
+function BossDetect:ResetTTD()
+    for k in pairs(self.ttdData) do
+        self.ttdData[k] = nil
+    end
+end
+
+-- Record a health sample for a hostile unit using Heroism/Bloodlust effective-time normalization.
+-- Called from Trackers:RefreshState() for "target" and "boss1".."boss4".
+function BossDetect:RecordUnitHealth(unit, now, lustRem)
+    if not unit or not UnitExists(unit) or UnitIsDead(unit) or not UnitCanAttack("player", unit) then
+        return
+    end
+    if UnitIsPlayer(unit) then
+        return
+    end
+
+    local guid = UnitGUID(unit)
+    if not guid then return end
+
+    local npcID = self:GetNPCIDFromGUID(guid)
+    if npcID and self.DUMMY_IDS[npcID] then
+        self.ttdData[guid] = nil
+        return
+    end
+
+    local hp = UnitHealth(unit) or 0
+    local hpMax = UnitHealthMax(unit) or 0
+    if hp <= 0 or hpMax <= 0 then
+        return
+    end
+
+    now = now or GetTime()
+    local entry = self.ttdData[guid]
+
+    -- Ignore full-HP units before damage starts (covers pull delay & LDW Phase 1 Mana Barrier)
+    if hp >= hpMax then
+        if entry then
+            -- Boss/mob reset back to full health: wipe stale samples
+            self.ttdData[guid] = nil
+        end
+        return
+    end
+
+    local isBoss = self:IsBossUnit(unit)
+    if not entry then
+        entry = {
+            npcID = npcID,
+            isBoss = isBoss,
+            hpMax = hpMax,
+            effTime = 0,
+            lastEffUpdate = now,
+            lastSampleTime = now,
+            lastDropTime = now,
+            lowestHP = hp,
+            lastHP = hp,
+            samples = {
+                { t = now, te = 0, hp = hp },
+            },
+        }
+        self.ttdData[guid] = entry
+        return
+    end
+
+    entry.isBoss = isBoss
+    entry.hpMax = hpMax
+
+    -- Advance Heroism/Bloodlust-normalized effective time
+    local dt = now - entry.lastEffUpdate
+    if dt > 0 then
+        local mult = (lustRem and lustRem > 0) and TTD_LUST_MULT or 1.0
+        entry.effTime = entry.effTime + (dt * mult)
+        entry.lastEffUpdate = now
+    end
+
+    -- Detect significant heal / phase reset (>3% HP gained back) -> start a fresh regression window
+    if hp > entry.lastHP + (hpMax * 0.03) then
+        entry.samples = {
+            { t = now, te = entry.effTime, hp = hp },
+        }
+        entry.lastSampleTime = now
+        entry.lastDropTime = now
+        entry.lowestHP = hp
+        entry.lastHP = hp
+        return
+    end
+
+    if hp < entry.lowestHP then
+        entry.lowestHP = hp
+        entry.lastDropTime = now
+    end
+    entry.lastHP = hp
+
+    -- Append sample on interval
+    if (now - entry.lastSampleTime) >= TTD_SAMPLE_INTERVAL then
+        local samples = entry.samples
+        samples[#samples + 1] = { t = now, te = entry.effTime, hp = hp }
+        entry.lastSampleTime = now
+
+        -- Prune samples older than the rolling window (always keep at least 2)
+        while #samples > 2 and (now - samples[1].t) > TTD_WINDOW_REAL do
+            tremove(samples, 1)
+        end
+    end
+end
+
+-- Estimate remaining Time-To-Die (in seconds) for a unit.
+-- Returns nil whenever the estimate is not yet certain (pull, dummy, air phase, heal, flat slope).
+function BossDetect:GetUnitTTD(unit, now, lustRem)
+    if not unit or not UnitExists(unit) or UnitIsDead(unit) or not UnitCanAttack("player", unit) then
+        return nil
+    end
+
+    local guid = UnitGUID(unit)
+    local entry = guid and self.ttdData[guid]
+    if not entry then
+        return nil
+    end
+
+    local samples = entry.samples
+    local n = #samples
+    if n < 4 then
+        return nil
+    end
+
+    now = now or GetTime()
+    local first = samples[1]
+    local last = samples[n]
+
+    -- Stale sample guard
+    if (now - last.t) > 5.0 then
+        return nil
+    end
+
+    -- Stall / intermission guard (e.g., Sindragosa air phase or immune boss)
+    if (now - entry.lastDropTime) > TTD_STALL_TIMEOUT then
+        return nil
+    end
+
+    local currentHP = UnitHealth(unit) or last.hp
+    local hpMax = UnitHealthMax(unit) or entry.hpMax
+    if currentHP <= 0 or hpMax <= 0 then
+        return nil
+    end
+
+    local realSpan = now - first.t
+    local minSpan = entry.isBoss and TTD_BOSS_MIN_SPAN or TTD_ADD_MIN_SPAN
+    local minDropPct = entry.isBoss and TTD_BOSS_MIN_DROP_PCT or TTD_ADD_MIN_DROP_PCT
+
+    if realSpan < minSpan then
+        return nil
+    end
+
+    local dropPct = ((first.hp - currentHP) / hpMax) * 100
+    if dropPct < minDropPct then
+        return nil
+    end
+
+    -- Ordinary Least Squares linear regression of HP over effective (Lust-normalized) time
+    -- Include live current point alongside buffered samples for instant responsiveness
+    local count = n
+    local sumT, sumH = 0, 0
+    for i = 1, n do
+        local s = samples[i]
+        sumT = sumT + s.te
+        sumH = sumH + s.hp
+    end
+
+    local liveTE = entry.effTime
+    local useLive = (liveTE > last.te)
+    if useLive then
+        count = count + 1
+        sumT = sumT + liveTE
+        sumH = sumH + currentHP
+    end
+
+    local meanT = sumT / count
+    local meanH = sumH / count
+
+    local num, den = 0, 0
+    for i = 1, n do
+        local s = samples[i]
+        local dt = s.te - meanT
+        num = num + dt * (s.hp - meanH)
+        den = den + dt * dt
+    end
+    if useLive then
+        local dt = liveTE - meanT
+        num = num + dt * (currentHP - meanH)
+        den = den + dt * dt
+    end
+
+    if den <= 0.0001 then
+        return nil
+    end
+
+    -- Baseline (non-Lust) DPS rate
+    local baseRate = -(num / den)
+    if baseRate <= 0 then
+        return nil
+    end
+
+    -- Remaining HP to phase-end floor (10% for Lich King, 0% for all other targets)
+    local floorHP = (entry.npcID == LICH_KING_NPC_ID) and (hpMax * 0.10) or 0
+    local remHP = currentHP - floorHP
+    if remHP <= 0 then
+        return 0
+    end
+
+    -- Two-stage projection: account for remaining Heroism/Bloodlust then ramp down to baseline DPS
+    local ttd
+    if lustRem and lustRem > 0 then
+        local boostedRate = baseRate * TTD_LUST_MULT
+        local hpBurnedInLust = boostedRate * lustRem
+        if remHP <= hpBurnedInLust then
+            ttd = remHP / boostedRate
+        else
+            ttd = lustRem + ((remHP - hpBurnedInLust) / baseRate)
+        end
+    else
+        ttd = remHP / baseRate
+    end
+
+    if not ttd or ttd ~= ttd or ttd < 0 or ttd > TTD_MAX_SECONDS then
+        return nil
+    end
+
+    return ttd
+end
+
 -- Check active boss1..boss4 frames + target/focus to flag boss encounters
 function BossDetect:ScanEncounterState()
     if not InCombatLockdown() then
@@ -262,11 +531,18 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_REGEN_ENABLED" then
         BossDetect.inBossEncounter = false
         BossDetect.currentBossName = nil
+        BossDetect:ResetTTD()
     elseif event == "PLAYER_REGEN_DISABLED" or event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" or event == "PLAYER_TARGET_CHANGED" then
         BossDetect:ScanEncounterState()
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+        local _, subEvent, srcGUID, srcName, _, dstGUID, dstName = ...
+        if subEvent == "UNIT_DIED" then
+            if dstGUID then
+                BossDetect.ttdData[dstGUID] = nil
+            end
+            return
+        end
         if BossDetect.inBossEncounter or not InCombatLockdown() then return end
-        local _, _, srcGUID, srcName, _, dstGUID, dstName = ...
         local srcID = BossDetect:GetNPCIDFromGUID(srcGUID)
         if srcID and (BossDetect.BOSS_IDS[srcID] or BossDetect.ENCOUNTER_ADD_IDS[srcID]) then
             BossDetect.inBossEncounter = true
