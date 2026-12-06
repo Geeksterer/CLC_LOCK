@@ -2,25 +2,31 @@
 
 A predictive spell-weaving priority queue and 12-slot combat tracker built specifically for **World of Warcraft: Wrath of the Lich King (3.3.5a)** Warlocks.
 
-**Version:** `1.0.0` | **Interface:** `30300` (3.3.5a) | **Author:** Copper
+**Version:** `1.0.3` | **Interface:** `30300` (3.3.5a) | **Author:** Copper
 
 ![CLC_LOCK Panel](https://i.imgur.com/0b9KSYy.png)
 ---
 
 ## Overview
 
-Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, projectile travel times, reactive procs, raid debuffs, and mana management. **CLC Warlock** gives you a wide, at-a-glance 3-zone HUD that pairs a **3-button predictive priority queue** with **12 fully configurable tracker slots per spec**, a live **Mana Bar**, and a phase-aware **Execute Indicator**.
+Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, projectile travel times, reactive procs, raid debuffs, boss casts, pet uptime, and mana management. **CLC Warlock** gives you a wide, at-a-glance 3-zone HUD that pairs a **3-button predictive priority queue** with **12 fully configurable tracker slots per spec**, a live **Mana Bar**, a phase-aware **Execute Indicator**, a **Heroism/Bloodlust-adjusted Time-To-Die (TTD) readout**, and an auto-hiding **Target Cast Bar** with a live cast-target pill.
 
-* **Warlock-Only:** Automatically activates on Warlock characters and stays completely dormant on all other classes.
-* **Automatic Dual Spec Switching:** Detects your active spec (**Demonology**, **Affliction**, or **Destruction**) and automatically swaps both the priority engine and all 12 tracker slots when you change specs.
+- **Warlock-Only:** Automatically activates on Warlock characters and stays completely dormant on all other classes.
+- **Automatic Dual Spec Switching:** Detects your active spec (**Demonology**, **Affliction**, or **Destruction**) and automatically swaps both the priority engine and all 12 tracker slots when you change specs.
 
 ```text
-+-----------------------------------------------------------------------+
+  +-------------------------------------------------+ +-------------------+
+  | [Icon] Defile                              1.4s | |     » YOU «       |  <- Auto-hiding Target Cast Bar
+  +-------------------------------------------------+ +-------------------+
++-------------------------------------------------------------------------+
 |  [DOT 1] [DOT 2] [DOT 3]   | [  NOW   ] [  2  ] |  [CD 1] [CD 2] [CD 3] |
 |  [DOT 4] [DOT 5] [DOT 6]   | [  CAST  ] [  3  ] |  [CD 4] [CD 5] [CD 6] |
 |----------------------------+--------------------+-----------------------|
-|  [====== MANA BAR (68% - 19,420) ======|==]     [     DECIM 28%     ]   |
-+-----------------------------------------------------------------------+
+|  [====== MANA BAR (68% - 19,420) ======|==]       [     DECIM 28%     ] |
++-------------------------------------------------------------------------+
+  +---------------------------------------------+   +-------------------+
+  |         NO PET — SUMMON FELGUARD            |   |     TTD 2:14      |  <- Auto-hiding Sub-Row Badges
+  +---------------------------------------------+   +-------------------+
 ```
 
 ---
@@ -28,48 +34,72 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
 ## Features
 
 ### Predictive Spell-Weaving Priority Queue
-* **3-Button Lookahead (`NOW` / `2` / `3`):** Displays your immediate cast alongside the next two upcoming casts so you always know which instant spell (`Corruption`, `Curse`, `Life Tap`, etc.) to weave behind a hard cast (`Shadow Bolt`, `Haunt`, `Immolate`).
-* **Mid-Cast Projection:** The moment your cast bar begins, the queue projects forward to the end of your cast so Slot 1 shows the exact spell to press as your cast finishes.
-* **In-Flight Projectile Protection:** Tracks newly launched `Shadow Bolt`, `Haunt`, `Soul Fire`, and `Incinerate` projectiles to prevent duplicate cast suggestions before debuffs land.
-* **No-Clip DoT Lead Times:** Dynamically accounts for your haste-adjusted cast times on `Immolate` and `Unstable Affliction` so refreshes land right after the final tick.
-* **Clear `LT` vs. `MANA` Prompts:** Separates Glyph of Life Tap buff refreshes (`LT`) from low-mana recovery (`MANA`) so you always know why Life Tap is recommended.
-* **Color-Coded Flash Cues:**
-  * **Gold Pulse:** Ready to queue (highlights inside the final `0.5s` of your cast bar or when idle in combat).
-  * **Orange Pulse:** Reactive procs (`Molten Core`, `Decimation`, `Shadow Trance / Nightfall`, `Backdraft`, `Eradication`, `Hyperspeed Acceleration`).
-  * **Red Pulse:** Urgent upkeep (`Haunt <= 3s`, `Shadow Mastery < 10s` on bosses/adds, `Corruption` rescue, emergency mana `<= 10%`, and execute burn phases).
+- **3-Button Lookahead (`NOW` / `2` / `3`):** Displays your immediate cast alongside the next two upcoming casts so you always know which instant spell (`Corruption`, `Curse`, `Life Tap`, etc.) to weave behind a hard cast (`Shadow Bolt`, `Haunt`, `Immolate`).
+- **Mid-Cast Projection:** The moment your cast bar begins, the queue projects forward to the end of your cast so Slot 1 shows the exact spell to press as your cast finishes.
+- **In-Flight Projectile Protection:** Tracks newly launched `Shadow Bolt` and `Haunt` projectiles to prevent duplicate cast suggestions before debuffs land.
+- **No-Clip DoT Lead Times:** Dynamically accounts for your haste-adjusted cast times on `Immolate` and `Unstable Affliction` so refreshes land right after the final tick.
+- **Clear `LT` vs. `MANA` Prompts:** Separates Glyph of Life Tap buff refreshes (`LT`) from low-mana recovery (`MANA`) so you always know why Life Tap is recommended.
+- **Color-Coded Flash Cues:**
+  - **Gold Pulse:** Ready to queue (highlights inside the final `0.5s` of your cast bar or when idle in combat).
+  - **Orange Pulse:** Reactive procs (`Molten Core`, `Decimation`, `Shadow Trance / Nightfall`, `Backdraft`, `Eradication`, `Hyperspeed Acceleration`).
+  - **Red Pulse:** Urgent upkeep (`NO PET` recovery, `» YOU «` cast-target alerts, `Haunt <= 3s`, `Shadow Mastery < 10s` on bosses/adds, `Corruption` rescue, emergency mana `<= 10%`, and execute burn phases).
 
 ### Spec-Specific Rotation Intelligence
-* **Demonology**
-  * Tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds), Curse, `Immolate`, and `Corruption` (feeding `Molten Core`).
-  * Automatically shifts filler to `Incinerate` on **Molten Core** (`> 35%` HP) and `Soul Fire` on **Decimation** (`<= 35%` HP).
-  * **Under-20% Burn Phase (Configurable):** Automatically suppresses `Immolate`, `Corruption`, and damage curses below 20% target HP to spam `Soul Fire`, only weaving `Shadow Bolt` to maintain `Shadow Mastery` or trigger `Decimation` on a fresh target swap.
-* **Affliction**
-  * **Corruption Failsafe:** Protects your Corruption snapshot by triggering urgent refresh alerts (`<= 4s`) via `Haunt`, `Drain Soul`, or `Shadow Bolt`.
-  * **Haunt 3-Second Rule:** Prompts `Haunt` at `<= 3s` remaining (configurable) to cover cast and travel time so `Haunt` and `Shadow Embrace` never drop.
-  * **Execute Indicators:** Highlights Death's Embrace at `<= 35%` HP and switches filler to `Drain Soul` at `<= 25%` HP while continuing to alert for `Haunt`, `UA`, `Curse`, and `Shadow Mastery` weaves without breaking channel tracking.
-* **Destruction**
-  * Tracks `Immolate` (no-clip), `Conflagrate` on CD, `Chaos Bolt` on CD, `Backdraft` stacks, Curse, `Life Tap`, `Shadow Mastery` (when Improved Shadow Bolt is talented), and `Incinerate` filler.
+- **Demonology**
+  - Tracks **Shadow Mastery** (`< 10s` on bosses and encounter adds), Curse, `Immolate`, and `Corruption` (feeding `Molten Core`).
+  - **Accurate Decimation Proc Handling:** Under `<= 35%` HP, waits for the real `Decimation` buff (Ranks 1 & 2) to land before recommending `Soul Fire`—prompting `Shadow Bolt` (or `Incinerate` with Molten Core) first to trigger the proc, then prioritizing `Soul Fire` filler on both adds and bosses until `Decimation` expires.
+  - **Off-GCD Demonic Empowerment:** Automatically prompts `Demonic Empowerment` (`DE`) in combat without shifting your GCD queue whenever it is talented, off cooldown, and your pet is alive. Can be disabled in the Demonology config tab.
+  - **Under-20% Burn Phase (Configurable):** Automatically suppresses `Immolate`, `Corruption`, and damage curses below 20% target HP to spam `Soul Fire`, only weaving `Curse of the Elements` (if preferred and missing), `Shadow Bolt` (to maintain `Shadow Mastery` or proc `Decimation`), and `Life Tap`.
+- **Affliction**
+  - **Corruption Failsafe:** Protects your Corruption snapshot by triggering urgent refresh alerts (`<= 4s`) via `Haunt`, `Drain Soul`, or `Shadow Bolt`.
+  - **Haunt 3-Second Rule:** Prompts `Haunt` at `<= 3s` remaining (configurable) to cover cast and travel time so `Haunt` and `Shadow Embrace` never drop.
+  - **Execute Indicators:** Highlights Death's Embrace at `<= 35%` HP and switches filler to `Drain Soul` at `<= 25%` HP while continuing to alert for `Haunt`, `UA`, `Curse`, and `Shadow Mastery` weaves without breaking channel tracking.
+- **Destruction**
+  - Tracks `Immolate` (no-clip), `Conflagrate` on CD, `Chaos Bolt` on CD, `Backdraft` stacks, Curse, `Life Tap`, `Shadow Mastery` (when Improved Shadow Bolt is talented), and `Incinerate` filler.
 
-### Smart Boss, Encounter-Add & Curse Detection
-* **Boss & Encounter-Add Awareness:** Recognizes WotLK raid bosses (ICC, Ruby Sanctum, ToC/ToGC, Ulduar, Naxxramas, OS, EoE, Onyxia, VoA, plus Heroic Training Dummies) and encounter adds (Bone Spikes, Blood Beasts, Oozes, Val'kyrs, Living Embers, etc.).
-* **No Wasted Debuffs on Trash:** Enforces `Shadow Mastery` on bosses and encounter adds while keeping it silent on normal trash. Includes an option to respect Fire/Frost Mage `Improved Scorch` and `Winter's Chill`.
-* **Smart Curse of Doom Logic:** Never recommends `Curse of Doom` on adds or trash, only prompts it on bosses **strictly above 35% HP**, and tracks its 60-second cooldown across target swaps.
+### Reactive AoE Mode
+- **Automatic Activation:** Casting **Seed of Corruption**, **Hellfire**, or **Rain of Fire** automatically switches the HUD into **AoE Mode** for a rolling `4.5s` grace window. Tab-targeting between mobs and weaving cooldowns or `Life Tap` keeps AoE Mode active; casting any single-target rotational spell breaks out immediately.
+- **Calm Standby with Critical Overrides:** Suspends single-target DoTs, curses, and fillers—showing a calm `AOE` icon in Slot 1 and `AOE <HP%>` on the Execute badge—while still surfacing critical alerts:
+  1. **Missing Pet** recovery (`Fel Domination` → spec pet).
+  2. **Emergency / Low Mana** `Life Tap` and **Life Tap Glyph Buff** refreshes.
+  3. **Demonic Empowerment** (Demonology, off-GCD, when talented & enabled).
+  4. **Boss-Only Shadow Mastery (`< 10s`):** Reminds you to weave `Shadow Bolt` on bosses (ignored on adds/trash during AoE); refreshing boss `Shadow Mastery` keeps AoE Mode active.
+
+### Unified Curse Logic & Heroism-Adjusted Time-To-Die (TTD)
+- **Manual Curse Protection:** If **you** already have any Warlock curse on the target (`Doom`, `Agony`, `Elements`, `Tongues`, `Weakness`, or `Exhaustion`), the addon suppresses all curse prompts so manual mid-fight curse swaps are never overwritten.
+- **Strict CoE & Automatic DPS Fallback:** `Curse of the Elements` tracking checks strictly for `Curse of the Elements` (ignoring `Ebon Plague` and `Earth and Moon` so CoE still gets applied reliably for encounters like Lich King transitions). If your preferred curse is `Elements`, you have no curse up, and another Warlock already has `CoE` applied, the addon automatically falls back to **`Curse of Doom`** (Demonology/Destruction, on eligible bosses) or **`Curse of Agony`** (Affliction).
+- **TTD-Driven Curse of Doom (`>= 65s`):** Replaces static HP% cutoffs with a live **65-second Time-To-Die** check on bosses, skipping `CoD` when a fast boss will die before it ticks while allowing `CoD` below 35% HP on long fights. If `CoD` is on cooldown (for example, after a miss) or ineligible, Demonology and Destruction suggest no curse rather than `Agony`.
+- **Heroism / Bloodlust-Aware TTD Engine:** Samples both `target` and `boss1`–`boss4` (preserving boss history during add swaps) and normalizes DPS against **Heroism (`32182`)** and **Bloodlust (`2825`)** with a two-stage projection to anticipate the post-Lust DPS ramp-down. Includes a **10% HP floor** for **The Lich King (`36597`)** and works on any hostile target (bosses, encounter adds such as Raging Spirits, and trash).
+- **Certainty-Gated TTD Badge:** Docked cleanly beneath the Execute/HP% box and stays completely hidden during pulls, intermissions/air phases, boss heals, or Training Dummy tests until the estimate is reliable. Color-coded for CoD readiness (`>= 65s` green, `35–64s` amber, `< 35s` red).
+
+### Target Cast Bar & Defile Target-of-Target Pill
+- **Auto-Hiding Top Cast Bar:** Appears flush above the HUD only while your target is casting or channeling, showing the spell icon, spell name, remaining time, and interruptible (gold) vs. channel (cyan) vs. uninterruptible (crimson) styling.
+- **Live Cast Target Pill:** Positioned right beside the cast bar, showing the boss's current target in class color (`RAID_CLASS_COLORS`) and polling on `UNIT_TARGET` and per-frame ticks to catch instant target snaps such as Lich King's **Defile**.
+- **Self-Target Alert:** Flashes bright red **`» YOU «`** whenever your target is casting at you.
+
+### High-Priority Living Pet Tracking
+- **Slot 1 Urgent Override:** Takes top priority over both single-target and AoE Mode whenever you lack a living pet—prompting **Fel Domination** first (if talented and off cooldown in combat) followed by your spec's summon spell (**Felguard** for Demo, **Felhunter** for Affliction, **Imp** for Destruction).
+- **Out-of-Combat & In-Combat Banner:** Displays a flashing **`NO PET — SUMMON <PET>`** banner beneath the Mana Bar so you never pull without your pet active. Automatically suppressed while mounted, dead/ghost, on a taxi, or inside a vehicle.
+
+### Smart Boss & Encounter-Add Detection
+- **Boss & Encounter-Add Awareness:** Recognizes WotLK raid bosses (ICC, Ruby Sanctum, ToC/ToGC, Ulduar, Naxxramas, OS, EoE, Onyxia, VoA, plus Heroic Training Dummies) and encounter adds (Bone Spikes, Blood Beasts, Oozes, Val'kyrs, Raging Spirits, Living Embers, etc.).
+- **Raid-Wide Shadow Mastery Tracking:** Combines unbounded aura scans with a combat-log companion tracker so other Warlocks' `Shadow Mastery` (and optional Fire/Frost Mage `Improved Scorch` / `Winter's Chill`) is tracked reliably even past the 40-debuff client cap or when server timers are omitted.
 
 ### 12 Configurable Tracker Slots per Spec
-* **Left Grid (Slots 1–6):** Target debuffs (`Corruption`, `Immolate`, `Unstable Affliction`, `Haunt`, Auto/Specific Curses, `Shadow Mastery`, `Shadow Embrace`).
-* **Right Grid (Slots 7–12):** Self buffs, procs, and cooldowns (`Life Tap` Glyph buff, `Decimation`, `Molten Core`, `Eradication`, `Shadow Trance`, `Backdraft`, `Fel Armor`, `Metamorphosis`, `Immolation Aura`, `Demonic Empowerment`, `Conflagrate`, `Chaos Bolt`).
-* **Consumables & Gear Built In:**
-  * **Engineering Gloves (Slot 10):** Automatically tracks `Hyperspeed Accelerators` active buff duration and 60-second cooldown regardless of which gloves you equip.
-  * **Combat Potions:** Tracks `Potion of Wild Magic` or `Potion of Speed` with live bag count, active buff timer, cooldown spiral, and 1-potion-per-combat dimming.
-  * **Trinkets & Racials:** Native slots for Trinket 1, Trinket 2, and DPS racials (`Blood Fury`, `Berserking`, `Arcane Torrent`).
+- **Left Grid (Slots 1–6):** Target debuffs (`Corruption`, `Immolate`, `Unstable Affliction`, `Haunt`, Auto/Specific Curses, `Shadow Mastery`, `Shadow Embrace`).
+- **Right Grid (Slots 7–12):** Self buffs, procs, and cooldowns (`Life Tap` Glyph buff, `Decimation`, `Molten Core`, `Eradication`, `Shadow Trance`, `Backdraft`, `Fel Armor`, `Living Pet Status`, `Metamorphosis`, `Immolation Aura`, `Demonic Empowerment`, `Conflagrate`, `Chaos Bolt`).
+- **Consumables & Gear Built In:**
+  - **Conditional Engineering Gloves (Slot 10):** Automatically verifies Engineering (`>= 400`) and the `Hyperspeed Accelerators` glove tinker on your equipped hands slot; tracks active duration and 60-second cooldown when present and hides cleanly when not equipped or on non-Engineers.
+  - **Combat Potions:** Tracks `Potion of Wild Magic` or `Potion of Speed` with live bag count, active buff timer, cooldown spiral, and 1-potion-per-combat dimming.
+  - **Trinkets & Racials:** Native slots for Trinket 1, Trinket 2, and DPS racials (`Blood Fury`, `Berserking`, `Arcane Torrent`).
 
 ### Easy Configuration & Minimap Button
-* **Metamorphosis Minimap Button:**
-  * **Left-Click:** Open or close the configuration window.
-  * **Right-Click:** Lock or unlock the HUD frame.
-  * **Drag:** Move around the minimap (position is saved automatically).
-* **4-Tab Configuration Window:** Customize general settings (`General`) and all 12 tracker slots + rotation thresholds independently for `Demonology`, `Affliction`, and `Destruction`, with live HUD preview as you make changes.
-* **Built-In Test Mode:** Preview icons, timers, stack counts, execute badges, and flash glows out of combat while positioning or scaling your HUD.
+- **Metamorphosis Minimap Button:**
+  - **Left-Click:** Open or close the configuration window.
+  - **Right-Click:** Lock or unlock the HUD frame.
+  - **Drag:** Move around the minimap (position is saved automatically).
+- **4-Tab Configuration Window:** Customize general settings (`General`, including toggles for the Target Cast Bar and TTD badge) and all 12 tracker slots + rotation thresholds independently for `Demonology` (including the `Demonic Empowerment` toggle), `Affliction`, and `Destruction`, with live HUD preview as you make changes.
+- **Built-In Test Mode:** Preview icons, timers, stack counts, execute badges, Target Cast Bar (`Defile` → `» YOU «`), TTD badge, `NO PET` banner, and flash glows out of combat while positioning or scaling your HUD.
 
 ---
 
@@ -79,7 +109,7 @@ Choose either method below to download **CLC Warlock**:
 
 ### Option 1: Download the Latest Release ZIP (Recommended)
 1. Click **Releases** on the right side of this GitHub repository page.
-2. Under the latest release (**v1.0.0**), download the `.zip` file (for example, `CLC_LOCK-v1.0.0.zip`).
+2. Under the latest release (**v1.0.3**), download the `.zip` file (for example, `CLC_LOCK-v1.0.3.zip`).
 3. Extract the `.zip` archive.
 4. Move the extracted `CLC_LOCK` folder into your WoW 3.3.5a AddOns directory:
    ```text
@@ -119,10 +149,10 @@ Launch World of Warcraft (or type `/reload` if already logged in), make sure **C
 
 ## Getting Started
 
-1. **Position Your HUD:** When you first log in, the frame is unlocked. Type `/clclock test` to light up all icons, timers, and flash animations, then drag the bar wherever you like.
+1. **Position Your HUD:** When you first log in, the frame is unlocked. Type `/clclock test` to light up all icons, timers, the top Target Cast Bar, TTD badge, `NO PET` banner, and flash animations, then drag the bar wherever you like.
 2. **Resize & Lock:** Adjust the frame scale in the config window (or with `/clclock scale 1.1`), turn off test mode with `/clclock test`, and **Right-Click the Metamorphosis minimap button** (or type `/clclock lock`) to lock the HUD and make it click-through.
-3. **Customize Each Spec:** **Left-Click the Metamorphosis minimap button** (or type `/clclock config`) to pick your preferred Curse, potion (`Wild Magic` / `Speed`), Life Tap thresholds, Demo burn cutoff, Affliction Haunt/Corruption timers, and all 12 tracker slots for each spec.
-4. **Test on a Heroic Training Dummy:** Target a skull-level Heroic Training Dummy to test boss-level `Shadow Mastery` alerts, `Curse of Doom` rules, and live spell-weaving before heading into raid.
+3. **Customize Each Spec:** **Left-Click the Metamorphosis minimap button** (or type `/clclock config`) to toggle HUD widgets, pick your preferred Curse, potion (`Wild Magic` / `Speed`), Life Tap thresholds, Demo burn cutoff / Demonic Empowerment tracking, Affliction Haunt/Corruption timers, and all 12 tracker slots for each spec.
+4. **Test on a Heroic Training Dummy:** Target a skull-level Heroic Training Dummy to test boss-level `Shadow Mastery` alerts, `Curse of Doom` rules, AoE Mode transitions, and live spell-weaving before heading into raid.
 
 ---
 
@@ -133,7 +163,7 @@ Use `/clclock` or `/clcl`:
 | Command | Description |
 | :--- | :--- |
 | `/clclock config` | Open the configuration window (optional tab: `general`, `demo`, `affli`, `destro`) |
-| `/clclock test` | Toggle Test Mode preview (icons, timers, procs, and flashing) |
+| `/clclock test` | Toggle Test Mode preview (icons, timers, cast bar, TTD, pet alert, and flashing) |
 | `/clclock lock` / `/clclock unlock` | Lock (click-through) or unlock the HUD for dragging |
 | `/clclock scale <0.5-2.0>` | Scale the HUD frame size (default: `1.0`) |
 | `/clclock vis <always\|combat\|target>` | Set when the HUD is visible |
@@ -141,7 +171,7 @@ Use `/clclock` or `/clcl`:
 | `/clclock lt <1-20>` | Set Life Tap Glyph buff refresh threshold in seconds (default: `5`) |
 | `/clclock mana <5-80>` | Set Life Tap mana percentage threshold (default: `25`) |
 | `/clclock spec` | Display currently detected spec and talent point split |
-| `/clclock debug` | Print live Life Tap buff, mana, and queue diagnostic readout |
+| `/clclock debug` | Print live spec, mana, TTD, Heroism/Bloodlust, AoE Mode, pet, Eng. Gloves, Life Tap, and queue diagnostics |
 | `/clclock reset` | Reset HUD position and scale to defaults |
 
 You can also open the configuration launcher from **Esc → Interface → AddOns → CLC Warlock**.
@@ -156,3 +186,27 @@ You can also open the configuration launcher from **Esc → Interface → AddOns
 | **7–12 (Right / Buffs & CDs)** | Life Tap, Decimation, Molten Core, Metamorphosis, Eng. Gloves, Potion | Life Tap, Eradication, Shadow Trance, Trinket 1, Eng. Gloves, Potion | Life Tap, Backdraft, Conflagrate, Chaos Bolt, Eng. Gloves, Potion |
 
 Every slot can be customized or set to `(Empty / Hidden)` per spec inside `/clclock config`.
+
+---
+
+## Changelog
+
+### v1.0.3
+- **Demonology Decimation Proc Fix:** Removed speculative Decimation timers on active casts and in-flight projectiles so `Soul Fire` is never recommended before `Decimation` actually procs. Under `<= 35%` HP, prompts `Shadow Bolt` (or `Incinerate` with Molten Core) first to trigger `Decimation`, then prioritizes `Soul Fire` filler on adds and bosses until `Decimation` fades. Added a `UNIT_AURA` listener and Rank 1 (`63165`) / Rank 2 (`63167`) buff detection for instant queue updates.
+- **Unified Curse Protection & CoE Fallback:** Suppressed curse suggestions across all specs whenever you already have any of the 6 Warlock curses (`Doom`, `Agony`, `Elements`, `Tongues`, `Weakness`, `Exhaustion`) active on the target. Removed `Ebon Plague` and `Earth and Moon` from `Curse of the Elements` coverage for reliable Lich King transitions. When `Elements` is preferred and another Warlock already covers `CoE`, automatically falls back to `Curse of Doom` (Demonology/Destruction) or `Curse of Agony` (Affliction).
+- **Heroism / Bloodlust-Aware Time-To-Die (TTD) Engine:** Added a rolling-window TTD estimator for all hostile targets (sampling `target` and `boss1`–`boss4`), normalizing DPS against Heroism (`32182`) and Bloodlust (`2825`) with a two-stage ramp-down projection and a 10% HP floor for The Lich King (`36597`). Replaced the old `> 35%` HP rule on `Curse of Doom` with **`TTD >= 65s`**.
+- **Docked TTD Badge:** Added an auto-hiding TTD readout beneath the Execute/HP% box (hidden whenever uncertain, color-coded for CoD readiness, toggleable in General options).
+- **Top Target Cast Bar & Defile Target Pill:** Added an auto-hiding cast bar above the HUD paired with a class-colored target-of-target pill that polls `UNIT_TARGET` and per-frame ticks to catch boss target snaps immediately, flashing red **`» YOU «`** when targeting you (toggleable in General options).
+- **Reactive AoE Mode:** Casting `Seed of Corruption`, `Hellfire`, or `Rain of Fire` enters AoE Mode (`AOE <HP%>` badge and calm Slot 1 standby), suspending single-target spells while continuing to prompt critical overrides (`NO PET`, `Life Tap`, `Demonic Empowerment`, and Boss-only `Shadow Mastery < 10s`).
+- **High-Priority Living Pet Tracking:** Added a top-priority Slot 1 recovery prompt (`Fel Domination` → Felguard / Felhunter / Imp), an auto-hiding `NO PET` HUD banner below the Mana Bar (active out of combat and in combat, suppressed when mounted, dead, on a taxi, or in a vehicle), and a `Living Pet Status` tracker option.
+- **Demonology Demonic Empowerment:** Added off-GCD `Demonic Empowerment` priority prompts and conditional tracker visibility when talented with a living pet, plus a toggle checkbox in the Demonology config tab.
+- **Conditional Engineering Gloves Tracker:** `ENG_GLOVES` now checks for Engineering (`>= 400`) and `Hyperspeed Accelerators` on equipped gloves (slot 10), automatically hiding when not applicable.
+- **Diagnostics & Test Mode:** Expanded `/clclock debug` with live TTD, Lust, AoE Mode, Pet, and Eng. Gloves status, and updated `/clclock test` to preview the Target Cast Bar, TTD badge, and `NO PET` banner.
+
+### v1.0.1
+- Added unbounded aura scanning and a `COMBAT_LOG_EVENT_UNFILTERED` companion tracker for raid-wide +5% spell crit debuffs (`Shadow Mastery`, `Improved Scorch`, `Winter's Chill`) to handle 25-man raids exceeding the 40-debuff cap and omitted server timers.
+- Improved `Glyph of Life Tap` buff detection via Spell ID `63321` alongside localized spell name lookup.
+- Centralized addon version lookups dynamically from `CLC_LOCK.toc` via `GetAddOnMetadata`.
+
+### v1.0.0
+- Initial release with 3-button predictive spell-weaving priority queue, automatic Dual Spec switching, 12 configurable tracker slots per spec, Mana Bar with Life Tap threshold tick, Execute/phase badge, Metamorphosis minimap button, and 4-tab configuration window.
