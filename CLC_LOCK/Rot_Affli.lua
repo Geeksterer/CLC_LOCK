@@ -14,8 +14,7 @@ function Affli:PickNext(sim)
     local hauntCut = ns.db.affliHauntRefresh or 3
     local corrDanger = ns.db.affliCorruptionDanger or 4
 
-    local curseSpell, cursePref = Rot:GetPreferredCurseSpell("AFFLICTION")
-    local curseRem = (cursePref == "ELEMENTS") and sim.elementsRem or sim.myCurseRem
+    local nextCurse = Rot:ResolveCurseAction(sim, "AFFLICTION", false)
 
     if sim.manaPct <= 10 then
         return RS.LIFE_TAP_MANA, "URGENT", "mana<=10%"
@@ -55,8 +54,8 @@ function Affli:PickNext(sim)
         if sim.manaPct <= manaCut then
             return RS.LIFE_TAP_MANA, "READY", "weave_mana<=" .. manaCut .. "%"
         end
-        if curseRem <= 0.1 then
-            return curseSpell, "READY", "weave_curse"
+        if nextCurse then
+            return nextCurse, "READY", "weave_curse"
         end
     end
 
@@ -65,8 +64,8 @@ function Affli:PickNext(sim)
         return RS.UNSTABLE_AFFLICTION, "READY", "ua"
     end
 
-    if curseRem <= 0.1 then
-        return curseSpell, "READY", "curse"
+    if nextCurse then
+        return nextCurse, "READY", "curse"
     end
 
     if sim.manaPct <= manaCut then
