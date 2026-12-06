@@ -34,6 +34,8 @@ ns.defaults = {
     locked = false,
     scale = 1.0,
     visibility = "ALWAYS", -- "ALWAYS", "COMBAT", "TARGET"
+    showTargetCastBar = true, -- Auto-hiding top target cast bar + target-of-target pill
+    showTTD = true, -- Docked Time-To-Die badge below Execute box (only shown when certain)
     position = {
         point = "CENTER",
         relPoint = "CENTER",
@@ -49,6 +51,7 @@ ns.defaults = {
     shadowMasteryThreshold = 10, -- seconds remaining on Shadow Mastery (boss/encounter add)
     respectMageCrit = true, -- skip Shadow Mastery if Improved Scorch / Winter's Chill is present
     demoBurnCutoff = 20, -- % target HP where Demo stops casting Immolate & Corruption
+    trackDemonicEmpowerment = true, -- Track & suggest Demonic Empowerment (when spec'd)
     affliHauntRefresh = 3, -- seconds remaining on Haunt before refresh
     affliCorruptionDanger = 4, -- seconds remaining before Corruption failsafe triggers
     potionChoice = "WILD_MAGIC", -- "WILD_MAGIC" or "SPEED"
@@ -171,6 +174,10 @@ function ns:DetectSpec(silent)
         if ns.Rotation and ns.Rotation.Update then
             ns.Rotation:Update()
         end
+        if ns.UI then
+            ns.UI:UpdatePetAlert()
+            ns.UI:UpdateTTD()
+        end
     end
 
     return detected
@@ -282,22 +289,18 @@ SlashCmdList["CLCLOCK"] = function(input)
         if ns.Trackers then ns.Trackers:RefreshState() end
         local st = ns.state or {}
         local lt = ns.Trackers and ns.Trackers:GetLifeTapBuff()
+        local ttdStr = st.targetTTD and string.format("%.1fs", st.targetTTD) or "uncertain"
         ns:Print("--- Debug Snapshot ---")
-        ns:Print(string.format("Spec: %s | Combat: %s | Mana: %.1f%% (threshold: %d%%)",
-            tostring(ns.spec), tostring(st.inCombat), st.manaPct or 0, ns.db.manaThreshold or 25))
+        ns:Print(string.format("Spec: %s | Combat: %s | Mana: %.1f%% (threshold: %d%%) | AoE: %s",
+            tostring(ns.spec), tostring(st.inCombat), st.manaPct or 0, ns.db.manaThreshold or 25, tostring(st.aoeMode)))
+        ns:Print(string.format("Target: HP=%.1f%% | Boss=%s | TTD=%s | Lust=%.1fs | Pet=%s (needs=%s) | EngGloves=%s",
+            st.targetHP or 0, tostring(st.isBoss), ttdStr, st.lustRemaining or 0,
+            tostring(st.hasLivingPet), tostring(st.needsPet), tostring(ns.Trackers and ns.Trackers.hasEngGloves)))
         if lt then
             ns:Print(string.format("Life Tap Buff FOUND: name=%s id=%s dur=%.1fs rem=%.1fs (cutoff: %ds)",
                 tostring(lt.name), tostring(lt.spellId), lt.duration or 0, lt.remaining or 0, ns.db.lifeTapRefresh or 5))
         else
             ns:Print("Life Tap Buff: NOT FOUND (cutoff: " .. (ns.db.lifeTapRefresh or 5) .. "s)")
-            for i = 1, 40 do
-                local bName, _, _, _, _, bDur, bExp, _, _, _, bId = UnitBuff("player", i)
-                if not bName then break end
-                if strfind(strlower(bName), "tap") or strfind(strlower(bName), "life") or bId == 63321 then
-                    ns:Print(string.format("  Buff[%d]: name=%s id=%s dur=%s rem=%.1f",
-                        i, tostring(bName), tostring(bId), tostring(bDur), (bExp and bExp > 0) and (bExp - GetTime()) or 0))
-                end
-            end
         end
         if ns.Rotation and ns.Rotation.lastQueue then
             for i = 1, 3 do
@@ -310,7 +313,7 @@ SlashCmdList["CLCLOCK"] = function(input)
     else
         ns:Print("Commands (v" .. ns.version .. "):")
         ns:Print("  |cffffff00/clclock config|r - Open configuration window (all 3 specs)")
-        ns:Print("  |cffffff00/clclock test|r - Toggle test preview (icons, timers, flashing)")
+        ns:Print("  |cffffff00/clclock test|r - Toggle test preview (icons, timers, cast bar, TTD, flashing)")
         ns:Print("  |cffffff00/clclock lock|r / |cffffff00unlock|r - Lock or unlock HUD dragging")
         ns:Print("  |cffffff00/clclock scale <0.5-2.0>|r - Resize the HUD frame")
         ns:Print("  |cffffff00/clclock vis <always|combat|target>|r - Set visibility rule")
@@ -357,6 +360,18 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         self:RegisterEvent("UNIT_DISPLAYPOWER")
         self:RegisterEvent("UNIT_HEALTH")
         self:RegisterEvent("UNIT_MAXHEALTH")
+        self:RegisterEvent("UNIT_PET")
+        self:RegisterEvent("UNIT_TARGET")
+        self:RegisterEvent("UNIT_SPELLCAST_START")
+        self:RegisterEvent("UNIT_SPELLCAST_STOP")
+        self:RegisterEvent("UNIT_SPELLCAST_FAILED")
+        self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+        self:RegisterEvent("UNIT_SPELLCAST_DELAYED")
+        self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
+        self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
+        self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
+        self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTIBLE")
+        self:RegisterEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
 
         self:SetScript("OnUpdate", function(_, elapsed)
             -- Delayed post-login spec sync once server finishes sending talent data
@@ -379,9 +394,10 @@ driver:SetScript("OnEvent", function(self, event, arg1)
                 end
             end
 
-            -- Smooth flash animations every frame
+            -- Smooth flash animations + Target Cast Bar progress every frame
             if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then
                 ns.UI:TickFlash(elapsed)
+                ns.UI:TickTargetCastBar(elapsed)
             end
 
             logicElapsed = logicElapsed + elapsed
@@ -390,12 +406,17 @@ driver:SetScript("OnEvent", function(self, event, arg1)
 
             if ns.testMode then return end
 
-            -- Hooks for Trackers and Rotation
+            -- Hooks for Trackers, Rotation, and HUD state widgets
             if ns.Trackers and ns.Trackers.Update then
                 ns.Trackers:Update()
             end
             if ns.Rotation and ns.Rotation.Update then
                 ns.Rotation:Update()
+            end
+            if ns.UI then
+                ns.UI:UpdateExecute()
+                ns.UI:UpdateTTD()
+                ns.UI:UpdatePetAlert()
             end
         end)
 
@@ -408,22 +429,32 @@ driver:SetScript("OnEvent", function(self, event, arg1)
         end
         ns.UI:UpdateMana()
         ns.UI:UpdateExecute()
+        ns.UI:UpdateTTD()
+        ns.UI:UpdatePetAlert()
+        ns.UI:UpdateTargetCastBar()
         ns.UI:UpdateVisibility()
 
     elseif event == "PLAYER_TALENT_UPDATE" or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "CHARACTER_POINTS_CHANGED" or event == "SPELLS_CHANGED" then
         ns:DetectSpec(event == "SPELLS_CHANGED")
         ns.UI:UpdateExecute()
+        ns.UI:UpdatePetAlert()
 
     elseif event == "PLAYER_REGEN_DISABLED" then
         ns.inCombat = true
         ns.UI:UpdateVisibility()
+        ns.UI:UpdatePetAlert()
 
     elseif event == "PLAYER_REGEN_ENABLED" then
         ns.inCombat = false
+        ns.UI:UpdateExecute()
+        ns.UI:UpdateTTD()
+        ns.UI:UpdatePetAlert()
         ns.UI:UpdateVisibility()
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns.UI:UpdateExecute()
+        ns.UI:UpdateTTD()
+        ns.UI:UpdateTargetCastBar()
         ns.UI:UpdateVisibility()
 
     elseif event == "UNIT_MANA" or event == "UNIT_MAXMANA" or event == "UNIT_DISPLAYPOWER" then
@@ -434,6 +465,32 @@ driver:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
         if arg1 == "target" then
             ns.UI:UpdateExecute()
+        elseif arg1 == "pet" then
+            ns.UI:UpdatePetAlert()
+        end
+
+    elseif event == "UNIT_PET" then
+        if arg1 == "player" then
+            ns.UI:UpdatePetAlert()
+        end
+
+    elseif event == "UNIT_TARGET" then
+        if arg1 == "target" then
+            ns.UI:UpdateTargetCastTarget()
+        end
+
+    elseif event == "UNIT_SPELLCAST_START"
+        or event == "UNIT_SPELLCAST_STOP"
+        or event == "UNIT_SPELLCAST_FAILED"
+        or event == "UNIT_SPELLCAST_INTERRUPTED"
+        or event == "UNIT_SPELLCAST_DELAYED"
+        or event == "UNIT_SPELLCAST_CHANNEL_START"
+        or event == "UNIT_SPELLCAST_CHANNEL_STOP"
+        or event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
+        or event == "UNIT_SPELLCAST_INTERRUPTIBLE"
+        or event == "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" then
+        if arg1 == "target" then
+            ns.UI:UpdateTargetCastBar()
         end
     end
 end)
