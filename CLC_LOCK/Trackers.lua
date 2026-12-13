@@ -174,6 +174,10 @@ ns.state = {
     anyDebuffs = {},
 }
 
+-- Reusable aura entry pools to avoid per-tick table allocation churn in 25-man raids
+local buffPool = {}
+local debuffPool = {}
+
 local function WipeTable(t)
     for k in pairs(t) do
         t[k] = nil
@@ -389,16 +393,19 @@ function Trackers:RefreshState()
         local hasTimer = (expTime ~= nil and expTime > 0)
         local rem = hasTimer and (expTime - now) or 0
         if rem < 0 then rem = 0 end
-        local entry = {
-            name = name,
-            icon = icon,
-            count = count or 0,
-            duration = duration or 0,
-            expirationTime = expTime or 0,
-            remaining = rem,
-            hasTimer = hasTimer,
-            spellId = spellId,
-        }
+        local entry = buffPool[i]
+        if not entry then
+            entry = {}
+            buffPool[i] = entry
+        end
+        entry.name = name
+        entry.icon = icon
+        entry.count = count or 0
+        entry.duration = duration or 0
+        entry.expirationTime = expTime or 0
+        entry.remaining = rem
+        entry.hasTimer = hasTimer
+        entry.spellId = spellId
         st.playerBuffs[name] = entry
         if spellId then
             st.playerBuffs[spellId] = entry
@@ -446,17 +453,20 @@ function Trackers:RefreshState()
             local hasTimer = (expTime ~= nil and expTime > 0)
             local rem = hasTimer and (expTime - now) or 0
             if rem < 0 then rem = 0 end
-            local entry = {
-                name = name,
-                icon = icon,
-                count = count or 0,
-                duration = duration or 0,
-                expirationTime = expTime or 0,
-                remaining = rem,
-                hasTimer = hasTimer,
-                caster = caster,
-                spellId = spellId,
-            }
+            local entry = debuffPool[i]
+            if not entry then
+                entry = {}
+                debuffPool[i] = entry
+            end
+            entry.name = name
+            entry.icon = icon
+            entry.count = count or 0
+            entry.duration = duration or 0
+            entry.expirationTime = expTime or 0
+            entry.remaining = rem
+            entry.hasTimer = hasTimer
+            entry.caster = caster
+            entry.spellId = spellId
 
             if IsBetterAura(st.anyDebuffs[name], entry) then
                 st.anyDebuffs[name] = entry
@@ -924,7 +934,13 @@ function Trackers:EvaluateTracker(key)
             return choice.buff.icon, b.remaining, count, true, "PROC", b.expirationTime - b.duration, b.duration
         end
 
-        local start, duration = GetItemCooldown(choice.itemID)
+        local start, duration, enable = GetItemCooldown(choice.itemID)
+        if count > 0 and enable == 0 then
+            if st.inCombat then
+                st.potionLockedInCombat = true
+            end
+            return choice.buff.icon, 0, count, false, nil, 0, 0
+        end
         if start and start > 0 and duration and duration > 1.5 then
             local rem = (start + duration) - st.now
             if rem > 0 then
