@@ -281,7 +281,7 @@ function UI:Initialize()
     castSpellText:SetText("")
     self.castSpellText = castSpellText
 
-    -- Target-of-Target Pill (sits flush to the right of the cast bar â€” catches Defile target swap!)
+    -- Target-of-Target Pill (sits flush to the right of the cast bar - catches Defile target swap!)
     local castTargetBox = CreateFrame("Frame", "CLC_LOCK_TargetCastTarget", castRow)
     castTargetBox:SetPoint("TOPRIGHT", castRow, "TOPRIGHT", 0, 0)
     castTargetBox:SetWidth(CASTTARGET_WIDTH)
@@ -488,7 +488,7 @@ function UI:Initialize()
     local petAlertText = petAlert:CreateFontString(nil, "OVERLAY")
     petAlertText:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
     petAlertText:SetPoint("CENTER", petAlert, "CENTER", 0, 0)
-    petAlertText:SetText("|cffffffffNO PET â€” SUMMON PET|r")
+    petAlertText:SetText("|cffffffffNO PET - SUMMON PET|r")
     petAlert.text = petAlertText
     petAlert.glow = CreateGlowOverlay(petAlert)
     petAlert.flashMode = nil
@@ -703,7 +703,7 @@ function UI:UpdatePetAlert()
         or (spec == "AFFLICTION" and "FELHUNTER")
         or "IMP"
 
-    self.petAlert.text:SetText("|cffffffffNO PET â€” SUMMON " .. petName .. "|r")
+    self.petAlert.text:SetText("|cffffffffNO PET - SUMMON " .. petName .. "|r")
     self.petAlert.flashMode = "URGENT"
     self.petAlert:Show()
 end
@@ -720,7 +720,7 @@ function UI:UpdateTargetCastTarget(force)
     self.targetCast.lastTargetGUID = ttGUID
 
     if not ttGUID then
-        self.castTargetBox.text:SetText("|cff777777â€”|r")
+        self.castTargetBox.text:SetText("|cff777777-|r")
         self.castTargetBox:SetBackdropColor(0.06, 0.05, 0.10, 0.95)
         self.castTargetBox:SetBackdropBorderColor(0.45, 0.35, 0.65, 0.9)
         self.castTargetBox.flashMode = nil
@@ -729,7 +729,7 @@ function UI:UpdateTargetCastTarget(force)
     end
 
     if UnitIsUnit("targettarget", "player") then
-        self.castTargetBox.text:SetText("|cffffffffÂ» YOU Â«|r")
+        self.castTargetBox.text:SetText("|cffffffff>> YOU <<|r")
         self.castTargetBox:SetBackdropColor(0.62, 0.05, 0.05, 0.98)
         self.castTargetBox:SetBackdropBorderColor(1.0, 0.22, 0.18, 1.0)
         self.castTargetBox.flashMode = "URGENT"
@@ -755,17 +755,28 @@ function UI:UpdateTargetCastTarget(force)
     self.castTargetBox.glow:Hide()
 end
 
+-- Reset and hide the Target Cast Bar + Target-of-Target pill cleanly
+function UI:HideTargetCastBar()
+    self.targetCast.active = false
+    self.targetCast.lastTargetGUID = nil
+    if self.castTargetBox then
+        self.castTargetBox.flashMode = nil
+        if self.castTargetBox.glow then
+            self.castTargetBox.glow:Hide()
+        end
+    end
+    if self.castRow then
+        self.castRow:Hide()
+    end
+    self:UpdateDragBarAnchor()
+end
+
 -- Inspect target cast / channel state and update the top Target Cast Bar
 function UI:UpdateTargetCastBar()
     if not self.castRow or ns.testMode then return end
 
     if ns.db.showTargetCastBar == false or not UnitExists("target") then
-        self.targetCast.active = false
-        self.targetCast.lastTargetGUID = nil
-        self.castTargetBox.flashMode = nil
-        self.castTargetBox.glow:Hide()
-        self.castRow:Hide()
-        self:UpdateDragBarAnchor()
+        self:HideTargetCastBar()
         return
     end
 
@@ -780,12 +791,7 @@ function UI:UpdateTargetCastBar()
     end
 
     if not name or not startMS or not endMS or endMS <= startMS then
-        self.targetCast.active = false
-        self.targetCast.lastTargetGUID = nil
-        self.castTargetBox.flashMode = nil
-        self.castTargetBox.glow:Hide()
-        self.castRow:Hide()
-        self:UpdateDragBarAnchor()
+        self:HideTargetCastBar()
         return
     end
 
@@ -794,9 +800,7 @@ function UI:UpdateTargetCastBar()
     local now = GetTime()
     local rem = endSec - now
     if rem <= 0 then
-        self.targetCast.active = false
-        self.castRow:Hide()
-        self:UpdateDragBarAnchor()
+        self:HideTargetCastBar()
         return
     end
 
@@ -1009,8 +1013,7 @@ end
 function UI:SetTestMode(enabled)
     if not enabled then
         self:ClearAllSlots()
-        self.targetCast.active = false
-        self.targetCast.lastTargetGUID = nil
+        self:HideTargetCastBar()
         self:UpdateExecute()
         self:UpdateTTD()
         self:UpdatePetAlert()
@@ -1109,7 +1112,7 @@ function UI:SetTestMode(enabled)
     local petName = (spec == "DEMONOLOGY" and "FELGUARD")
         or (spec == "AFFLICTION" and "FELHUNTER")
         or "IMP"
-    self.petAlert.text:SetText("|cffffffffNO PET â€” SUMMON " .. petName .. "|r")
+    self.petAlert.text:SetText("|cffffffffNO PET - SUMMON " .. petName .. "|r")
     self.petAlert.flashMode = "URGENT"
     self.petAlert:Show()
 
@@ -1121,15 +1124,13 @@ function UI:SetTestMode(enabled)
         self.castBar:SetStatusBarColor(0.75, 0.22, 0.25, 1)
         self.castBarBg:SetBackdropBorderColor(0.65, 0.65, 0.72, 0.95)
         self.castBar:SetValue(0.32)
-        self.castTargetBox.text:SetText("|cffffffffÂ» YOU Â«|r")
+        self.castTargetBox.text:SetText("|cffffffff>> YOU <<|r")
         self.castTargetBox:SetBackdropColor(0.62, 0.05, 0.05, 0.98)
         self.castTargetBox:SetBackdropBorderColor(1.0, 0.22, 0.18, 1.0)
         self.castTargetBox.flashMode = "URGENT"
         self.castRow:Show()
+        self:UpdateDragBarAnchor()
     else
-        self.castTargetBox.flashMode = nil
-        self.castTargetBox.glow:Hide()
-        self.castRow:Hide()
+        self:HideTargetCastBar()
     end
-    self:UpdateDragBarAnchor()
 end
