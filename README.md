@@ -16,7 +16,7 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
 
 ```text
   +-------------------------------------------------+ +-------------------+
-  | [Icon] Defile                              1.4s | |    >> YOU <<      |  <- Auto-hiding Target Cast Bar
+  | [Icon] Spell                              1.4s | |    >> YOU <<      |  <- Auto-hiding Target Cast Bar
   +-------------------------------------------------+ +-------------------+
 +-------------------------------------------------------------------------+
 |  [DOT 1] [DOT 2] [DOT 3]   | [  NOW   ] [  2  ] |  [CD 1] [CD 2] [CD 3] |
@@ -73,9 +73,9 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
 - **Heroism / Bloodlust-Aware TTD Engine:** Samples both `target` and `boss1`–`boss4` (preserving boss history during add swaps) and normalizes DPS against **Heroism (`32182`)** and **Bloodlust (`2825`)** with a two-stage projection to anticipate the post-Lust DPS ramp-down. Includes a **10% HP floor** for **The Lich King (`36597`)** and works on any hostile target (bosses, encounter adds such as Raging Spirits, and trash).
 - **Certainty-Gated TTD Badge:** Docked cleanly beneath the Execute/HP% box and stays completely hidden during pulls, intermissions/air phases, boss heals, or Training Dummy tests until the estimate is reliable. Color-coded for CoD readiness (`>= 65s` green, `35–64s` amber, `< 35s` red).
 
-### Target Cast Bar & Defile Target-of-Target Pill
+### Target Cast Bar & Spell Target-of-Target Pill
 - **Auto-Hiding Top Cast Bar:** Appears flush above the HUD only while your target is casting or channeling, showing the spell icon, spell name, remaining time, and interruptible (gold) vs. channel (cyan) vs. uninterruptible (crimson) styling.
-- **Live Cast Target Pill:** Positioned right beside the cast bar, showing the boss's current target in class color (`RAID_CLASS_COLORS`) and polling on `UNIT_TARGET` and per-frame ticks to catch instant target snaps such as Lich King's **Defile**.
+- **Live Cast Target Pill:** Positioned right beside the cast bar, showing the boss's current target in class color (`RAID_CLASS_COLORS`) and polling on `UNIT_TARGET` and per-frame ticks to catch instant target snaps.
 - **Self-Target Alert:** Flashes bright red **`>> YOU <<`** whenever your target is casting at you.
 
 ### High-Priority Living Pet Tracking
@@ -100,7 +100,7 @@ Playing a Warlock in 3.3.5a means constantly juggling cast times, DoT clipping, 
   - **Right-Click:** Lock or unlock the HUD frame.
   - **Drag:** Move around the minimap (position is saved automatically).
 - **4-Tab Configuration Window:** Customize general settings (`General`, including toggles for the Target Cast Bar and TTD badge) and all 12 tracker slots + rotation thresholds independently for `Demonology` (including the `Demonic Empowerment` toggle), `Affliction`, and `Destruction`, with live HUD preview as you make changes.
-- **Built-In Test Mode:** Preview icons, timers, stack counts, execute badges, Target Cast Bar (`Defile` → `>> YOU <<`), TTD badge, `NO PET` banner, and flash glows out of combat while positioning or scaling your HUD.
+- **Built-In Test Mode:** Preview icons, timers, stack counts, execute badges, Target Cast Bar (`Spell` → `>> YOU <<`), TTD badge, `NO PET` banner, and flash glows out of combat while positioning or scaling your HUD.
 
 ---
 
@@ -206,7 +206,7 @@ Every slot can be customized or set to `(Empty / Hidden)` per spec inside `/clcl
 - **Unified Curse Protection & CoE Fallback:** Suppressed curse suggestions across all specs whenever you already have any of the 6 Warlock curses (`Doom`, `Agony`, `Elements`, `Tongues`, `Weakness`, `Exhaustion`) active on the target. Removed `Ebon Plague` and `Earth and Moon` from `Curse of the Elements` coverage for reliable Lich King transitions. When `Elements` is preferred and another Warlock already covers `CoE`, automatically falls back to `Curse of Doom` (Demonology/Destruction) or `Curse of Agony` (Affliction).
 - **Heroism / Bloodlust-Aware Time-To-Die (TTD) Engine:** Added a rolling-window TTD estimator for all hostile targets (sampling `target` and `boss1`–`boss4`), normalizing DPS against Heroism (`32182`) and Bloodlust (`2825`) with a two-stage ramp-down projection and a 10% HP floor for The Lich King (`36597`). Replaced the old `> 35%` HP rule on `Curse of Doom` with **`TTD >= 65s`**.
 - **Docked TTD Badge:** Added an auto-hiding TTD readout beneath the Execute/HP% box (hidden whenever uncertain, color-coded for CoD readiness, toggleable in General options).
-- **Top Target Cast Bar & Defile Target Pill:** Added an auto-hiding cast bar above the HUD paired with a class-colored target-of-target pill that polls `UNIT_TARGET` and per-frame ticks to catch boss target snaps immediately, flashing red **`>> YOU <<`** when targeting you (toggleable in General options).
+- **Top Target Cast Bar & Spell Target Pill:** Added an auto-hiding cast bar above the HUD paired with a class-colored target-of-target pill that polls `UNIT_TARGET` and per-frame ticks to catch boss target snaps immediately, flashing red **`>> YOU <<`** when targeting you (toggleable in General options).
 - **Reactive AoE Mode:** Casting `Seed of Corruption`, `Hellfire`, or `Rain of Fire` enters AoE Mode (`AOE <HP%>` badge and calm Slot 1 standby), suspending single-target spells while continuing to prompt critical overrides (`NO PET`, `Life Tap`, `Demonic Empowerment`, and Boss-only `Shadow Mastery < 10s` across all specs when `Improved Shadow Bolt` is talented).
 - **High-Priority Living Pet Tracking:** Added a top-priority Slot 1 recovery prompt (`Fel Domination` → Felguard / Felhunter / Imp), an auto-hiding `NO PET` HUD banner below the Mana Bar (active out of combat and in combat, suppressed when mounted, dead, on a taxi, or in a vehicle), and a `Living Pet Status` tracker option.
 - **Demonology Demonic Empowerment:** Added off-GCD `Demonic Empowerment` priority prompts and conditional tracker visibility when talented with a living pet, plus a toggle checkbox in the Demonology config tab.
