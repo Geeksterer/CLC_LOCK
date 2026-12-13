@@ -29,14 +29,26 @@ function Demo:PickNext(sim)
         return RS.SHADOW_BOLT, flash, "shadow_mastery"
     end
 
-    -- PHASE 3: UNDER 20% HP BURN (Suppress Immolate, Corruption & DPS curses; still allow CoE)
+    -- PHASE 3: UNDER 20% HP BURN (Suppress Immolate, Corruption & DPS curses; still allow CoE & Life Tap)
     if sim.targetHP < burnCut then
         local burnCurse = Rot:ResolveCurseAction(sim, "DEMONOLOGY", true)
         if burnCurse then
             return burnCurse, "READY", "coe_burn"
         end
-        if sim.manaPct <= manaCut and sim.lastWasHardCast then
+        local needLTBuff = (sim.targetTTD == nil) or ((sim.targetTTD - (sim.timeOffset or 0)) >= 15)
+        if sim.lastWasHardCast then
+            if needLTBuff and sim.lifeTapRem <= ltCut then
+                return RS.LIFE_TAP, "READY", "burn_lt_buff<=" .. ltCut .. "s"
+            end
+            if sim.manaPct <= manaCut then
+                return RS.LIFE_TAP_MANA, "READY", "burn_mana<=" .. manaCut .. "%"
+            end
+        end
+        if sim.manaPct <= manaCut then
             return RS.LIFE_TAP_MANA, "READY", "burn_mana<=" .. manaCut .. "%"
+        end
+        if sim.inCombat and needLTBuff and sim.lifeTapRem <= 0.1 then
+            return RS.LIFE_TAP, "READY", "burn_lt_buff_missing"
         end
         if sim.decimationRem <= 0.1 then
             if sim.moltenCoreStacks > 0 and sim.moltenCoreRem > 0 then
