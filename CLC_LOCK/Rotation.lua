@@ -84,6 +84,7 @@ local SINGLE_TARGET_BREAKERS = {
 }
 
 local ISB_TALENT_NAME = GetSpellInfo(17793) or "Improved Shadow Bolt"
+local FEAR_NAME = GetSpellInfo(5782) or "Fear" -- Unmodified 1.5s base cast for exact hasted GCD
 Rotation.hasISB = true
 Rotation.hasDemonicEmpowerment = false
 Rotation.hasFelDom = false
@@ -91,7 +92,6 @@ Rotation.hasFelguard = false
 Rotation.hasFelhunter = false
 
 Rotation.inFlight = {}
-Rotation.inFlightTargetGUID = nil
 Rotation.doomCastTime = 0
 Rotation.aoeModeUntil = 0
 Rotation.aoeSpell = nil
@@ -155,14 +155,16 @@ function Rotation:GetManaCost(spell)
 end
 
 function Rotation:GetGCD()
-    local sbCast = self:GetCastTime(RS.SHADOW_BOLT)
-    if sbCast and sbCast > 0 then
-        local est = 1.5 * (sbCast / 2.5)
-        if est < 1.0 then est = 1.0 end
-        if est > 1.5 then est = 1.5 end
-        return est
+    if FEAR_NAME and FEAR_NAME ~= "" then
+        local _, _, _, _, _, _, castMS = GetSpellInfo(FEAR_NAME)
+        if castMS and castMS > 0 then
+            local est = castMS / 1000
+            if est < 1.0 then est = 1.0 end
+            if est > 1.5 then est = 1.5 end
+            return est
+        end
     end
-    return 1.35
+    return 1.5
 end
 
 function Rotation:GetPreferredCurseSpell(spec)
@@ -607,22 +609,30 @@ function Rotation:BuildSimState(spec)
     }
 
     local targetGUID = UnitGUID("target")
-    if targetGUID and targetGUID == self.inFlightTargetGUID then
-        if self.inFlight.SHADOW_BOLT and self.inFlight.SHADOW_BOLT > now then
+    local flight = targetGUID and self.inFlight[targetGUID]
+    if flight then
+        if flight.SHADOW_BOLT and flight.SHADOW_BOLT > now then
             if self.hasISB and sim.shadowMasteryRem < 25 then
                 sim.shadowMasteryRem = 30
             end
             if spec == "AFFLICTION" and sim.corruptionRem > 0 then
                 sim.corruptionRem = 18
             end
+        else
+            flight.SHADOW_BOLT = nil
         end
-        if self.inFlight.HAUNT and self.inFlight.HAUNT > now then
+        if flight.HAUNT and flight.HAUNT > now then
             if sim.hauntRem < 10 then
                 sim.hauntRem = 12
             end
             if spec == "AFFLICTION" and sim.corruptionRem > 0 then
                 sim.corruptionRem = 18
             end
+        else
+            flight.HAUNT = nil
+        end
+        if not flight.SHADOW_BOLT and not flight.HAUNT then
+            self.inFlight[targetGUID] = nil
         end
     end
 
@@ -809,11 +819,11 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
         Rotation.aoeSpell = nil
         ns.state.aoeMode = false
         ns.state.aoeSpell = nil
+        for g in pairs(Rotation.inFlight) do
+            Rotation.inFlight[g] = nil
+        end
 
     elseif event == "PLAYER_TARGET_CHANGED" then
-        Rotation.inFlight.SHADOW_BOLT = nil
-        Rotation.inFlight.HAUNT = nil
-        Rotation.inFlightTargetGUID = UnitGUID("target")
         if not ns.testMode and ns.Trackers then
             ns.Trackers:RefreshState()
             Rotation:Update()
@@ -845,11 +855,25 @@ rFrame:SetScript("OnEvent", function(_, event, unit, spellName)
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
             local now = GetTime()
             Rotation:HandlePlayerCastSignal(spellName)
-            Rotation.inFlightTargetGUID = UnitGUID("target")
-            if spellName == RS.SHADOW_BOLT.name then
-                Rotation.inFlight.SHADOW_BOLT = now + 1.3
-            elseif spellName == RS.HAUNT.name then
-                Rotation.inFlight.HAUNT = now + 1.4
+            if spellName == RS.SHADOW_BOLT.name or spellName == RS.HAUNT.name then
+                for g, f in pairs(Rotation.inFlight) do
+                    if (not f.SHADOW_BOLT or f.SHADOW_BOLT <= now) and (not f.HAUNT or f.HAUNT <= now) then
+                        Rotation.inFlight[g] = nil
+                    end
+                end
+                local targetGUID = UnitGUID("target")
+                if targetGUID then
+                    local flight = Rotation.inFlight[targetGUID]
+                    if not flight then
+                        flight = {}
+                        Rotation.inFlight[targetGUID] = flight
+                    end
+                    if spellName == RS.SHADOW_BOLT.name then
+                        flight.SHADOW_BOLT = now + 1.3
+                    else
+                        flight.HAUNT = now + 1.4
+                    end
+                end
             elseif spellName == RS.CURSE_DOOM.name then
                 Rotation.doomCastTime = now + 1.0
             end
